@@ -12,6 +12,7 @@ import { ResponseFormatter } from './formatter.js';
 import { clampLimit, truncateContent } from './limits.js';
 import { Logger } from './logging.js';
 import { Metrics } from './metrics.js';
+import { startHttpServer } from './http-server.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs/promises';
@@ -35,6 +36,8 @@ const loader = new SpecLoader();
 const indexer = new APIIndexer();
 const formatter = new ResponseFormatter();
 const MAX_RESPONSE_CHARS = clampLimit(process.env.MAX_RESPONSE_CHARS, 12000);
+const TRANSPORT = (process.env.TRANSPORT || 'stdio').toLowerCase();
+const HTTP_PORT = clampLimit(process.env.HTTP_PORT, 3000);
 let initialized = false;
 const logger = new Logger(process.env.LOG_LEVEL);
 const metrics = new Metrics();
@@ -101,105 +104,100 @@ const server = new Server(
   }
 );
 
-/**
- * Tool definitions.
- * Each tool has a single, clear purpose. Interface Segregation Principle.
- */
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  return {
-    tools: [
-      {
-        name: 'get-endpoint-docs',
-        description: 'Get complete documentation for a specific API endpoint including parameters, request/response schemas, and examples. Example: method=GET, path=/objects/general-ledger/account/{key}',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            method: {
-              type: 'string',
-              enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-              description: 'HTTP method',
-            },
-            path: {
-              type: 'string',
-              description: 'API endpoint path (e.g., /objects/general-ledger/account/{key})',
-            },
-          },
-          required: ['method', 'path'],
-        },
-      },
-      {
-        name: 'search-endpoints',
-        description: 'Search for API endpoints by path, operation ID, summary, or description keywords. Example: query="account" limit=5',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: {
-              type: 'string',
-              description: 'Search term to match against endpoint paths, summaries, descriptions',
-            },
-            limit: {
-              type: 'number',
-              description: 'Maximum number of results to return (default: 10)',
-              default: 10,
-            },
-          },
-          required: ['query'],
-        },
-      },
-      {
-        name: 'get-schema',
-        description: 'Get detailed schema definition including all properties, types, and constraints. Example: schemaName=general-ledger-account',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            schemaName: {
-              type: 'string',
-              description: 'Name of the schema (e.g., general-ledger-account)',
-            },
-          },
-          required: ['schemaName'],
-        },
-      },
-      {
-        name: 'list-tags',
-        description: 'List all API tags/categories with endpoint counts.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-      {
-        name: 'health',
-        description: 'Report readiness status and index statistics. Useful for readiness probes.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    ],
-  };
-});
+type ToolResponse = {
+  content: Array<{ type: string; text: string }>;
+  isError?: boolean;
+};
 
-/**
- * Tool request handler.
- * Dependency Inversion: High-level policy (tool routing) doesn't depend on low-level details.
- */
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+function getTools() {
+  return [
+    {
+      name: 'get-endpoint-docs',
+      description: 'Get complete documentation for a specific API endpoint including parameters, request/response schemas, and examples. Example: method=GET, path=/objects/general-ledger/account/{key}',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          method: {
+            type: 'string',
+            enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+            description: 'HTTP method',
+          },
+          path: {
+            type: 'string',
+            description: 'API endpoint path (e.g., /objects/general-ledger/account/{key})',
+          },
+        },
+        required: ['method', 'path'],
+      },
+    },
+    {
+      name: 'search-endpoints',
+      description: 'Search for API endpoints by path, operation ID, summary, or description keywords. Example: query="account" limit=5',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Search term to match against endpoint paths, summaries, descriptions',
+          },
+          limit: {
+            type: 'number',
+            description: 'Maximum number of results to return (default: 10)',
+            default: 10,
+          },
+        },
+        required: ['query'],
+      },
+    },
+    {
+      name: 'get-schema',
+      description: 'Get detailed schema definition including all properties, types, and constraints. Example: schemaName=general-ledger-account',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          schemaName: {
+            type: 'string',
+            description: 'Name of the schema (e.g., general-ledger-account)',
+          },
+        },
+        required: ['schemaName'],
+      },
+    },
+    {
+      name: 'list-tags',
+      description: 'List all API tags/categories with endpoint counts.',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'health',
+      description: 'Report readiness status and index statistics. Useful for readiness probes.',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  ];
+}
+
+async function handleToolRequest(name: string, args: Record<string, unknown>): Promise<ToolResponse> {
+  if (!initialized && name !== 'health') {
+    return {
+      content: [{ type: 'text', text: 'Server is still initializing. Please retry shortly.' }],
+      isError: true,
+    };
+  }
+
   try {
-    if (!initialized && request.params.name !== 'health') {
-      return {
-        content: [{ type: 'text', text: 'Server is still initializing. Please retry shortly.' }],
-        isError: true,
-      };
-    }
+    metrics.recordToolCall(name);
 
-    metrics.recordToolCall(request.params.name);
-
-    switch (request.params.name) {
+    switch (name) {
       case 'get-endpoint-docs': {
-        const { method, path } = request.params.arguments as { method: string; path: string };
+        const { method, path } = args as { method: string; path: string };
         const endpoint = indexer.findEndpoint(method, path);
-        
+
         if (!endpoint) {
           metrics.recordError();
           return {
@@ -211,27 +209,27 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             ],
           };
         }
-        
+
         const docs = truncateContent(formatter.formatEndpointDocs(endpoint), MAX_RESPONSE_CHARS);
         return {
           content: [{ type: 'text', text: docs }],
         };
       }
-      
+
       case 'search-endpoints': {
-        const { query, limit = 10 } = request.params.arguments as { query: string; limit?: number };
+        const { query, limit = 10 } = args as { query: string; limit?: number };
         const results = indexer.searchEndpoints(query, limit);
         const formatted = truncateContent(formatter.formatSearchResults(results), MAX_RESPONSE_CHARS);
-        
+
         return {
           content: [{ type: 'text', text: formatted }],
         };
       }
-      
+
       case 'get-schema': {
-        const { schemaName } = request.params.arguments as { schemaName: string };
+        const { schemaName } = args as { schemaName: string };
         const schema = indexer.getSchema(schemaName);
-        
+
         if (!schema) {
           metrics.recordError();
           const allSchemas = indexer.getAllSchemaNames();
@@ -244,22 +242,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             ],
           };
         }
-        
+
         const formatted = truncateContent(formatter.formatSchema(schemaName, schema), MAX_RESPONSE_CHARS);
         return {
           content: [{ type: 'text', text: formatted }],
         };
       }
-      
+
       case 'list-tags': {
         const tags = indexer.getAllTags();
         const formatted = truncateContent(formatter.formatTags(tags), MAX_RESPONSE_CHARS);
-        
+
         return {
           content: [{ type: 'text', text: formatted }],
         };
       }
-      
+
       case 'health': {
         const stats = indexer.getStats();
         const ready = initialized;
@@ -270,19 +268,37 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         );
         return { content: [{ type: 'text', text }] };
       }
-      
+
       default:
-        throw new Error(`Unknown tool: ${request.params.name}`);
+        throw new Error(`Unknown tool: ${name}`);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     metrics.recordError();
-    logger.error('Tool handler error', { tool: request.params.name, error: message });
+    logger.error('Tool handler error', { tool: name, error: message });
     return {
       content: [{ type: 'text', text: `Error: ${message}` }],
       isError: true,
     };
   }
+}
+
+/**
+ * Tool definitions.
+ * Each tool has a single, clear purpose. Interface Segregation Principle.
+ */
+server.setRequestHandler(ListToolsRequestSchema, async () => {
+  return {
+    tools: getTools(),
+  };
+});
+
+/**
+ * Tool request handler.
+ * Dependency Inversion: High-level policy (tool routing) doesn't depend on low-level details.
+ */
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  return handleToolRequest(request.params.name, request.params.arguments as Record<string, unknown>);
 });
 
 /**
@@ -291,10 +307,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 async function main() {
   await initialize();
   
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  
-  logger.info('Sage Intacct Documentation MCP Server running');
+  if (TRANSPORT === 'http') {
+    await startHttpServer({
+      port: HTTP_PORT,
+      logger,
+      getTools,
+      handleToolRequest,
+    });
+    logger.info('Sage Intacct Documentation MCP Server running over HTTP', { port: HTTP_PORT });
+  } else {
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    logger.info('Sage Intacct Documentation MCP Server running over stdio');
+  }
 }
 
 main().catch((error) => {

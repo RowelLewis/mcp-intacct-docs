@@ -12,7 +12,7 @@
     "watch": "tsc --watch",
     "start": "node build/index.js",
     "dev": "tsx watch src/index.ts",
-    "test": "tsx test/formatter.test.ts"
+    "test": "tsx test/formatter.test.ts && tsx test/http-server.test.ts"
   },
   "keywords": [
     "mcp",
