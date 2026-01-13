@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { once } from 'node:events';
 import http from 'node:http';
-import { startHttpServer } from '../src/http-server.js';
+import { startHttpServer } from '../src/transport/http-server.js';
 
 // Simple supertest-lite helper using Node http.request
 function requestJSON(options: http.RequestOptions, body?: unknown): Promise<{ status: number; json: any }> {
