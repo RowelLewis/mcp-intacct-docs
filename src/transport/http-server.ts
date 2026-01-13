@@ -1,5 +1,5 @@
 import http, { IncomingMessage, ServerResponse } from 'http';
-import { Logger } from '../logging.js';
+import { Logger } from '../core/logging.js';
 
 interface StartHttpServerOptions {
   port: number;

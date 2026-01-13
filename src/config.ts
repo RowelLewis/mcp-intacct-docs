@@ -1,5 +1,5 @@
 import path from 'path';
-import { clampLimit } from './limits.js';
+import { clampLimit } from './core/limits.js';
 
 export type TransportKind = 'stdio' | 'http';
 

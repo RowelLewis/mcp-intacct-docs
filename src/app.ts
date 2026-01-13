@@ -1,9 +1,9 @@
-import { SpecLoader } from './spec-loader.js';
-import { APIIndexer } from './indexer.js';
-import { ResponseFormatter } from './formatter.js';
-import { truncateContent } from './limits.js';
-import { Logger } from './logging.js';
-import { Metrics } from './metrics.js';
+import { SpecLoader } from './core/spec-loader.js';
+import { APIIndexer } from './core/indexer.js';
+import { ResponseFormatter } from './core/formatter.js';
+import { truncateContent } from './core/limits.js';
+import { Logger } from './core/logging.js';
+import { Metrics } from './core/metrics.js';
 import type { AppConfig } from './config.js';
 
 export type ToolResponse = {

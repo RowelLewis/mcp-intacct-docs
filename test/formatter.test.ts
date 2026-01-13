@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { truncateContent } from '../src/limits.js';
+import { truncateContent } from '../src/core/limits.js';
 
 const TEXT = 'a'.repeat(50);
 

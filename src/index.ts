@@ -9,7 +9,7 @@ import {
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { startHttpServer } from './transport/http-server.js';
-import { Logger } from './logging.js';
+import { Logger } from './core/logging.js';
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 
