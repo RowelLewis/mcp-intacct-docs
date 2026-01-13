@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "intacct-docs": {
+      "command": "docker",
+      "args": ["run", "-i", "ghcr.io/your-org/mcp-intacct-doc-server:latest"]
+    }
+  }
+}

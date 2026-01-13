@@ -1,0 +1,16 @@
+version: '3.9'
+services:
+  mcp-intacct-doc-server:
+    image: ghcr.io/your-org/mcp-intacct-doc-server:latest
+    environment:
+      - MAX_RESPONSE_CHARS=12000
+      - SPEC_DIR=/app/data/sage-intacct-rest-api
+      - LOG_LEVEL=info
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    volumes:
+      # Mount custom specs if desired
+      # - ./specs:/specs
+      # environment: SPEC_DIR=/specs
+      - ./data/sage-intacct-rest-api:/app/data/sage-intacct-rest-api:ro

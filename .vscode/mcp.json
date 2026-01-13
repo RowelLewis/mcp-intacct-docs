@@ -1,0 +1,10 @@
+{
+	"servers": {
+		// "intacct-docs": {
+		// 	"type": "stdio",
+		// 	"command": "node",
+		// 	"args": ["/Users/rowellewis/Dev/Projects/mcp-intacct-doc-server-2/build/index.js"]
+		// }
+	},
+	"inputs": []
+}
