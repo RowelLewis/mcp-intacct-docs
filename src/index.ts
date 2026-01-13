@@ -9,6 +9,7 @@ import {
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { startHttpServer } from './transport/http-server.js';
+import { startStdioServer } from './transport/stdio.js';
 import { Logger } from './core/logging.js';
 import { loadConfig } from './config.js';
 import { createApp } from './app.js';
@@ -69,9 +70,7 @@ async function main() {
     });
     logger.info('Sage Intacct Documentation MCP Server running over HTTP', { port: config.httpPort });
   } else {
-    const transport = new StdioServerTransport();
-    await server.connect(transport);
-    logger.info('Sage Intacct Documentation MCP Server running over stdio');
+    await startStdioServer(server, logger);
   }
 }
 
