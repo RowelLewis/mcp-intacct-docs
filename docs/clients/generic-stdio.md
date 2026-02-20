@@ -1,34 +1,40 @@
 # Generic MCP (stdio) Connection
 
-Use this pattern to connect any MCP-capable client over stdio via Docker:
+Use this pattern to connect any MCP-capable client over stdio:
 
 ```json
 {
   "mcpServers": {
     "intacct-docs": {
-      "command": "docker",
-      "args": ["run", "-i", "ghcr.io/your-org/mcp-intacct-doc-server:latest"]
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-intacct-doc-server-2/build/index.js"],
+      "env": {
+        "SPEC_DIR": "/absolute/path/to/mcp-intacct-doc-server-2/data/sage-intacct-rest-api"
+      }
     }
   }
 }
 ```
 
-With custom specs mounted:
+Build the server first:
+```bash
+npm ci && npm run build
+```
+
+With specs from a custom directory, set `SPEC_DIR` to any folder containing `*.openapi.yaml` files.
+
+## HTTP
+
+If the server is running with `TRANSPORT=http` (locally or via Azure App Service), clients that support URL-based MCP can connect directly:
 
 ```json
 {
   "mcpServers": {
     "intacct-docs": {
-      "command": "docker",
-      "args": [
-        "run", "-i",
-        "-v", "/absolute/path/to/specs:/specs",
-        "-e", "SPEC_DIR=/specs",
-        "ghcr.io/your-org/mcp-intacct-doc-server:latest"
-      ]
+      "url": "https://<app-name>.azurewebsites.net"
     }
   }
 }
 ```
 
-If your client supports `url`-based MCP (http), front this server with an MCP-to-HTTP shim (not included) and point `url` to that adapter.
+For local HTTP, use `http://localhost:3000` (or whichever port `HTTP_PORT` is set to).

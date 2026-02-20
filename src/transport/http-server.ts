@@ -1,21 +1,20 @@
 import http, { IncomingMessage, ServerResponse } from 'http';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { Logger } from '../core/logging.js';
-import { LRUCache } from '../core/cache.js';
-import { Metrics } from '../core/metrics.js';
 
-type ToolResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
+type HealthResult = { content: Array<{ type: string; text: string }>; isError?: boolean };
 
 interface StartHttpServerOptions {
   port: number;
   host?: string;
   logger: Logger;
-  getTools: () => unknown[];
-  handleToolRequest: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
-  cacheTtlMs?: number;
-  cacheMaxSize?: number;
+  /** Factory called once per HTTP request to create a fresh McpServer (stateless mode). */
+  createMcpServer: () => McpServer;
+  /** Handler for the non-MCP GET /health endpoint used by ops/readiness probes. */
+  handleHealthRequest: () => Promise<HealthResult>;
   maxBodyBytes?: number;
   rateLimitRpm?: number;
-  metrics?: Metrics;
 }
 
 const MAX_BODY_BYTES_DEFAULT = 1_048_576; // 1 MB
@@ -49,7 +48,7 @@ class RateLimiter {
       return false;
     }
     timestamps.push(now);
-    // Periodic cleanup of stale IPs (every 100th new IP)
+    // Periodic cleanup of stale IPs
     if (this.windows.size > 10_000) {
       for (const [key, ts] of this.windows) {
         if (ts.length === 0 || ts[ts.length - 1] < cutoff) {
@@ -114,16 +113,12 @@ export async function startHttpServer(options: StartHttpServerOptions): Promise<
     port,
     host = '127.0.0.1',
     logger,
-    getTools,
-    handleToolRequest,
-    cacheTtlMs = 300_000,
-    cacheMaxSize = 100,
+    createMcpServer,
+    handleHealthRequest,
     maxBodyBytes = MAX_BODY_BYTES_DEFAULT,
     rateLimitRpm = RATE_LIMIT_RPM_DEFAULT,
-    metrics,
   } = options;
 
-  const cache = new LRUCache<ToolResult>(cacheMaxSize, cacheTtlMs);
   const rateLimiter = new RateLimiter(rateLimitRpm);
 
   const server = http.createServer(async (req, res) => {
@@ -137,68 +132,44 @@ export async function startHttpServer(options: StartHttpServerOptions): Promise<
       const method = req.method || 'GET';
       const url = req.url || '/';
 
-      if (method === 'GET' && url === '/tools') {
-        return sendJson(res, 200, { tools: getTools() });
-      }
-
+      // Non-MCP health endpoint for ops/readiness probes
       if (method === 'GET' && url === '/health') {
-        const response = await handleToolRequest('health', {});
+        const response = await handleHealthRequest();
         return sendJson(res, response.isError ? 500 : 200, response);
       }
 
-      if (method === 'POST' && url === '/call') {
-        let body: unknown;
+      // Pre-parse POST body to enforce size limits before passing to MCP transport
+      let parsedBody: unknown;
+      if (method === 'POST') {
         try {
-          body = await parseJsonBody(req, maxBodyBytes);
-        } catch (parseErr) {
-          if (parseErr instanceof BodyTooLargeError) {
+          parsedBody = await parseJsonBody(req, maxBodyBytes);
+        } catch (err) {
+          if (err instanceof BodyTooLargeError) {
             return sendJson(res, 413, { error: 'Request body too large' });
           }
           return sendJson(res, 400, { error: 'Invalid JSON body' });
         }
-
-        const { name, arguments: args } = (body as { name?: string; arguments?: Record<string, unknown> }) || {};
-
-        if (!name || typeof name !== 'string') {
-          return sendJson(res, 400, { error: "Field 'name' is required and must be a string" });
-        }
-        const safeArgs = (args && typeof args === 'object') ? (args as Record<string, unknown>) : {};
-
-        // Check cache (skip for health tool — it has live stats)
-        const cacheKey = name !== 'health' ? JSON.stringify({ name, args: safeArgs }) : null;
-        if (cacheKey) {
-          const cached = cache.get(cacheKey);
-          if (cached) {
-            metrics?.recordCacheHit();
-            return sendJson(res, 200, cached);
-          }
-          metrics?.recordCacheMiss();
-        }
-
-        const response = await handleToolRequest(name, safeArgs);
-
-        // Cache only successful responses
-        if (cacheKey && !response.isError) {
-          cache.set(cacheKey, response);
-        }
-
-        const status = response.isError
-          ? (name === 'health' ? 500 : 503)
-          : 200;
-        return sendJson(res, status, response);
       }
 
-      sendJson(res, 404, { error: 'Not found' });
+      // MCP Streamable HTTP transport — stateless, one server instance per request
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined, // stateless: no session tracking
+        enableJsonResponse: true,       // plain JSON responses instead of SSE
+      });
+      const mcpServer = createMcpServer();
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, parsedBody);
     } catch (err) {
       logger.error('HTTP handler error', { error: err instanceof Error ? err.message : String(err) });
-      sendJson(res, 500, { error: 'Internal Server Error' });
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'Internal Server Error' });
+      }
     } finally {
-      const duration = Date.now() - start;
       logger.debug('HTTP request complete', {
         method: req.method,
         url: req.url,
         status: res.statusCode,
-        durationMs: duration,
+        durationMs: Date.now() - start,
       });
     }
   });

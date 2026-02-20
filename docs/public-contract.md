@@ -9,7 +9,9 @@
 
 - **Transport (default):** stdio
 - **Transport (optional):** HTTP — set `TRANSPORT=http`
-- **Recommended launch:** `docker run -i ghcr.io/your-org/mcp-intacct-doc-server:latest`
+- **Local launch (stdio):** `node build/index.js` (after `npm run build`)
+- **Local launch (HTTP):** `TRANSPORT=http HTTP_PORT=3000 node build/index.js`
+- **Azure App Service:** deploy with `npm run deploy:push <app-name>` — see `docs/azure-app-service-deploy.md`
 
 ---
 
@@ -179,7 +181,6 @@ Report server readiness and index statistics.
 - Loaded spec names
 - Request and error totals
 - Per-tool call counts
-- Cache hit/miss counts
 - Startup duration (ms)
 
 ---
@@ -228,24 +229,28 @@ When omitted, all loaded specs are searched.
 | `SPEC_DIR` | `../data/sage-intacct-rest-api` | Directory containing `*.openapi.yaml` files |
 | `MAX_RESPONSE_CHARS` | `12000` | Maximum characters in any tool response |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, or `debug` |
-| `CACHE_TTL_MS` | `300000` | HTTP response cache TTL in ms (5 minutes) |
-| `CACHE_MAX_SIZE` | `100` | Maximum cached responses (LRU eviction) |
+| `MAX_BODY_BYTES` | `1048576` | Maximum HTTP request body size in bytes (1 MB) |
+| `RATE_LIMIT_RPM` | `60` | Max requests per minute per IP |
 
 ---
 
 ## HTTP Transport
 
-When running with `TRANSPORT=http`:
+When running with `TRANSPORT=http`, the server implements the [MCP Streamable HTTP transport](https://spec.modelcontextprotocol.io/specification/2025-03-26/basic/transports/#streamable-http) (stateless mode).
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/tools` | List available tools |
-| `GET` | `/health` | Health check (calls the `health` tool) |
-| `POST` | `/call` | Execute a tool. Body: `{ "name": string, "arguments": object }` |
+**MCP requests** — POST to `/` with:
+- `Content-Type: application/json`
+- `Accept: application/json, text/event-stream`
+- Body: JSON-RPC 2.0 message (e.g. `tools/list`, `tools/call`)
 
-Successful tool responses → HTTP 200. Error responses → HTTP status derived from `_meta.errorCode`.
+Responses are plain JSON (not SSE). Tool-level errors set `result.isError: true`; protocol errors are returned as JSON-RPC error objects. All valid JSON-RPC responses use HTTP 200.
 
-**Caching:** The HTTP transport caches successful responses in an in-memory LRU cache (keyed on tool name + arguments). The `health` tool is never cached. Cache behaviour is controlled by `CACHE_TTL_MS` and `CACHE_MAX_SIZE`.
+**Health check** — `GET /health` returns the health tool output directly (non-MCP endpoint for ops/readiness probes).
+
+Connect MCP clients using the server's base URL:
+```json
+{ "url": "http://localhost:3000" }
+```
 
 ---
 

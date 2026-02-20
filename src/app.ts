@@ -1,10 +1,11 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import { SpecLoader } from './core/spec-loader.js';
 import { APIIndexer } from './core/indexer.js';
 import { ResponseFormatter } from './core/formatter.js';
 import { truncateContent } from './core/limits.js';
 import { Logger } from './core/logging.js';
 import { Metrics } from './core/metrics.js';
-import { ValidationError, requireString, requireEnum, optionalString, optionalNumber } from './core/validate.js';
 import { generateExample } from './core/example-generator.js';
 import { analyzeSpecQuality } from './core/spec-quality.js';
 import { OpenAPIV3 } from 'openapi-types';
@@ -12,15 +13,15 @@ import type { AppConfig } from './config.js';
 
 export type ErrorCode = 'NOT_FOUND' | 'INVALID_INPUT' | 'NOT_READY' | 'INTERNAL_ERROR';
 
-export type ToolResponse = {
-  content: Array<{ type: string; text: string }>;
+/** Internal result type — _meta is a custom extension that passes through the SDK's looseObject validator. */
+type ToolHandlerResult = {
+  content: Array<{ type: 'text'; text: string }>;
   isError?: boolean;
-  _meta?: {
-    errorCode?: ErrorCode;
-  };
+  _meta?: { errorCode?: ErrorCode };
 };
 
 const HTTP_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const;
+const httpMethod = z.enum(HTTP_METHODS);
 
 export function createApp(config: AppConfig, logger: Logger) {
   const loader = new SpecLoader();
@@ -29,165 +30,244 @@ export function createApp(config: AppConfig, logger: Logger) {
   const metrics = new Metrics();
   let initialized = false;
 
-  function getTools() {
-    return [
-      {
-        name: 'get-endpoint-docs',
-        description:
-          'Get complete documentation for a specific API endpoint including parameters, request/response schemas, and examples. Example: method=GET, path=/objects/general-ledger/account/{key}',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            method: {
-              type: 'string',
-              enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-              description: 'HTTP method',
-            },
-            path: {
-              type: 'string',
-              description: 'API endpoint path (e.g., /objects/general-ledger/account/{key})',
-            },
-          },
-          required: ['method', 'path'],
-        },
-      },
-      {
-        name: 'search-endpoints',
-        description: 'Search for API endpoints by path, operation ID, summary, or description keywords. Supports fuzzy matching and multi-word queries. Example: query="create invoice" limit=5',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: {
-              type: 'string',
-              description: 'Search term(s) to match against endpoint paths, summaries, descriptions',
-            },
-            limit: {
-              type: 'number',
-              description: 'Maximum number of results to return (default: 10, max: 100)',
-              default: 10,
-            },
-            spec: {
-              type: 'string',
-              description: 'Limit results to a specific spec (e.g., "intacct", "general-ledger"). Omit to search all.',
-            },
-          },
-          required: ['query'],
-        },
-      },
-      {
-        name: 'get-schema',
-        description: 'Get detailed schema definition including all properties, types, and constraints. Example: schemaName=general-ledger-account',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            schemaName: {
-              type: 'string',
-              description: 'Name of the schema (e.g., general-ledger-account)',
-            },
-          },
-          required: ['schemaName'],
-        },
-      },
-      {
-        name: 'list-tags',
-        description: 'List all API tags/categories with endpoint counts.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            spec: {
-              type: 'string',
-              description: 'Limit results to a specific spec name. Omit to list all.',
-            },
-          },
-        },
-      },
-      {
-        name: 'list-schemas',
-        description: 'List all available schema names, optionally filtered by prefix. Example: prefix="general-ledger"',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            prefix: {
-              type: 'string',
-              description: 'Filter schemas whose name starts with this prefix (case-insensitive)',
-            },
-            limit: {
-              type: 'number',
-              description: 'Maximum number of schemas to return (default: 50)',
-              default: 50,
-            },
-            spec: {
-              type: 'string',
-              description: 'Limit results to a specific spec name. Omit for all specs.',
-            },
-          },
-        },
-      },
-      {
-        name: 'get-endpoints-by-tag',
-        description: 'Get all API endpoints for a specific tag/category. Use list-tags first to see available tags. Example: tag="Accounts Payable"',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            tag: {
-              type: 'string',
-              description: 'Tag name (exact match, case-sensitive)',
-            },
-          },
-          required: ['tag'],
-        },
-      },
-      {
-        name: 'generate-example',
-        description: 'Generate an example JSON request body for an API endpoint. Example: method="POST", path="/objects/accounts-payable/vendor"',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            method: {
-              type: 'string',
-              enum: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
-              description: 'HTTP method',
-            },
-            path: {
-              type: 'string',
-              description: 'API endpoint path',
-            },
-          },
-          required: ['method', 'path'],
-        },
-      },
-      {
-        name: 'spec-quality-report',
-        description: 'Analyze OpenAPI spec documentation quality. Returns a score and list of issues.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            severity: {
-              type: 'string',
-              enum: ['error', 'warning', 'info'],
-              description: 'Minimum severity to include (default: "warning")',
-            },
-            spec: {
-              type: 'string',
-              description: 'Limit analysis to a specific spec name.',
-            },
-            limit: {
-              type: 'number',
-              description: 'Max number of issues to return (default: 50)',
-            },
-          },
-        },
-      },
-      {
-        name: 'health',
-        description: 'Report readiness status and index statistics. Useful for readiness probes.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    ];
+  // ── Internal helpers ─────────────────────────────────────────────────────────
+
+  function notReady(): ToolHandlerResult {
+    return {
+      content: [{ type: 'text', text: 'Server is still initializing. Please retry shortly.' }],
+      isError: true,
+      _meta: { errorCode: 'NOT_READY' },
+    };
   }
+
+  function notFound(message: string): ToolHandlerResult {
+    return {
+      content: [{ type: 'text', text: message }],
+      isError: true,
+      _meta: { errorCode: 'NOT_FOUND' },
+    };
+  }
+
+  function internalError(tool: string, error: unknown): ToolHandlerResult {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error('Tool handler error', { tool, error: msg });
+    metrics.recordError();
+    return {
+      content: [{ type: 'text', text: 'An internal error occurred. Check server logs for details.' }],
+      isError: true,
+      _meta: { errorCode: 'INTERNAL_ERROR' },
+    };
+  }
+
+  /**
+   * Wraps a tool handler with metrics tracking and error catching.
+   * Cast to `any` is required because our _meta extension is not in the SDK's CallToolResult type,
+   * but it passes through the runtime Zod looseObject validator correctly.
+   */
+  async function runTool(
+    name: string,
+    fn: () => Promise<ToolHandlerResult>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ): Promise<any> {
+    const start = Date.now();
+    metrics.recordToolCall(name);
+    try {
+      const result = await fn();
+      metrics.recordToolLatency(name, Date.now() - start);
+      return result;
+    } catch (error) {
+      metrics.recordToolLatency(name, Date.now() - start);
+      return internalError(name, error);
+    }
+  }
+
+  // ── Health result (shared between MCP tool and GET /health endpoint) ─────────
+
+  function getHealthResult(): ToolHandlerResult {
+    const stats = indexer.getStats();
+    const snapshot = metrics.snapshot();
+    const text = truncateContent(
+      `# Health\n\n` +
+      `- ready: ${initialized}\n` +
+      `- endpoints: ${stats.endpointCount}\n` +
+      `- schemas: ${stats.schemaCount}\n` +
+      `- tags: ${stats.tagCount}\n` +
+      `- specs: ${stats.specs.join(', ') || 'none'}\n` +
+      `- maxResponseChars: ${config.maxResponseChars}\n` +
+      `- totalRequests: ${snapshot.totalRequests}\n` +
+      `- totalErrors: ${snapshot.totalErrors}\n` +
+      `- toolCalls: ${Object.entries(snapshot.toolCalls).map(([k, v]) => `${k}:${v}`).join(', ') || 'none'}\n` +
+      `- startupMs: ${snapshot.startupMs ?? 'n/a'}\n`,
+      config.maxResponseChars
+    );
+    return { content: [{ type: 'text', text }] };
+  }
+
+  // ── Tool registration ─────────────────────────────────────────────────────────
+
+  /**
+   * Registers all MCP tools on the given McpServer instance.
+   * Call this once per server (stdio) or once per request (HTTP stateless mode).
+   */
+  function registerTools(server: McpServer): void {
+    server.tool(
+      'get-endpoint-docs',
+      'Get complete documentation for a specific API endpoint including parameters, request/response schemas, and examples. Example: method=GET, path=/objects/general-ledger/account/{key}',
+      {
+        method: httpMethod.describe('HTTP method'),
+        path: z.string().describe('API endpoint path (e.g., /objects/general-ledger/account/{key})'),
+      },
+      ({ method, path }) => runTool('get-endpoint-docs', async () => {
+        if (!initialized) return notReady();
+        const endpoint = indexer.findEndpoint(method, path);
+        if (!endpoint) {
+          return notFound(
+            `Endpoint not found: ${method} ${path}\n\nTry using 'search-endpoints' to discover available endpoints.`
+          );
+        }
+        const docs = truncateContent(formatter.formatEndpointDocs(endpoint), config.maxResponseChars);
+        return { content: [{ type: 'text', text: docs }] };
+      })
+    );
+
+    server.tool(
+      'search-endpoints',
+      'Search for API endpoints by path, operation ID, summary, or description keywords. Supports fuzzy matching and multi-word queries. Example: query="create invoice" limit=5',
+      {
+        query: z.string().describe('Search term(s) to match against endpoint paths, summaries, descriptions'),
+        limit: z.number().int().min(1).max(100).default(10).describe('Maximum number of results to return (default: 10, max: 100)'),
+        spec: z.string().optional().describe('Limit results to a specific spec (e.g., "intacct", "general-ledger"). Omit to search all.'),
+      },
+      ({ query, limit, spec }) => runTool('search-endpoints', async () => {
+        if (!initialized) return notReady();
+        const results = indexer.searchEndpoints(query, limit, spec);
+        const formatted = truncateContent(formatter.formatSearchResults(results, query), config.maxResponseChars);
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'get-schema',
+      'Get detailed schema definition including all properties, types, and constraints. Example: schemaName=general-ledger-account',
+      {
+        schemaName: z.string().describe('Name of the schema (e.g., general-ledger-account)'),
+      },
+      ({ schemaName }) => runTool('get-schema', async () => {
+        if (!initialized) return notReady();
+        const schema = indexer.getSchema(schemaName);
+        if (!schema) {
+          const allSchemas = indexer.getAllSchemaNames();
+          return notFound(
+            `Schema '${schemaName}' not found.\n\nUse 'list-schemas' to browse available schemas. ` +
+            `Available (first 20): ${allSchemas.slice(0, 20).join(', ')}${allSchemas.length > 20 ? '...' : ''}`
+          );
+        }
+        const formatted = truncateContent(formatter.formatSchema(schemaName, schema), config.maxResponseChars);
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'list-tags',
+      'List all API tags/categories with endpoint counts.',
+      {
+        spec: z.string().optional().describe('Limit results to a specific spec name. Omit to list all.'),
+      },
+      ({ spec }) => runTool('list-tags', async () => {
+        if (!initialized) return notReady();
+        const tags = indexer.getAllTags(spec);
+        const formatted = truncateContent(formatter.formatTags(tags), config.maxResponseChars);
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'list-schemas',
+      'List all available schema names, optionally filtered by prefix. Example: prefix="general-ledger"',
+      {
+        prefix: z.string().optional().describe('Filter schemas whose name starts with this prefix (case-insensitive)'),
+        limit: z.number().int().min(1).max(500).default(50).describe('Maximum number of schemas to return (default: 50)'),
+        spec: z.string().optional().describe('Limit results to a specific spec name. Omit for all specs.'),
+      },
+      ({ prefix, limit, spec }) => runTool('list-schemas', async () => {
+        if (!initialized) return notReady();
+        const { names, total } = indexer.listSchemas(prefix, limit, spec);
+        const formatted = truncateContent(formatter.formatSchemaList(names, total), config.maxResponseChars);
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'get-endpoints-by-tag',
+      'Get all API endpoints for a specific tag/category. Use list-tags first to see available tags. Example: tag="Accounts Payable"',
+      {
+        tag: z.string().describe('Tag name (exact match, case-sensitive)'),
+      },
+      ({ tag }) => runTool('get-endpoints-by-tag', async () => {
+        if (!initialized) return notReady();
+        const endpoints = indexer.getEndpointsByTag(tag);
+        const formatted = truncateContent(
+          formatter.formatEndpointsByTag(tag, endpoints),
+          config.maxResponseChars
+        );
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'generate-example',
+      'Generate an example JSON request body for an API endpoint. Example: method="POST", path="/objects/accounts-payable/vendor"',
+      {
+        method: httpMethod.describe('HTTP method'),
+        path: z.string().describe('API endpoint path'),
+      },
+      ({ method, path }) => runTool('generate-example', async () => {
+        if (!initialized) return notReady();
+        const endpoint = indexer.findEndpoint(method, path);
+        if (!endpoint) {
+          return notFound(`Endpoint not found: ${method} ${path}`);
+        }
+        const requestBody = endpoint.operation.requestBody as OpenAPIV3.RequestBodyObject | undefined;
+        const schema = requestBody?.content?.['application/json']?.schema as OpenAPIV3.SchemaObject | undefined;
+        if (!schema) {
+          return { content: [{ type: 'text', text: `No request body schema for ${method} ${path}` }] };
+        }
+        const example = generateExample(schema);
+        const md = truncateContent(
+          formatter.formatGeneratedExample(method, path, example),
+          config.maxResponseChars
+        );
+        return { content: [{ type: 'text', text: md }] };
+      })
+    );
+
+    server.tool(
+      'spec-quality-report',
+      'Analyze OpenAPI spec documentation quality. Returns a score and list of issues.',
+      {
+        severity: z.enum(['error', 'warning', 'info']).default('warning').describe('Minimum severity to include (default: "warning")'),
+        spec: z.string().optional().describe('Limit analysis to a specific spec name.'),
+        limit: z.number().int().min(1).max(500).default(50).describe('Max number of issues to return (default: 50)'),
+      },
+      ({ severity, spec, limit }) => runTool('spec-quality-report', async () => {
+        if (!initialized) return notReady();
+        const report = analyzeSpecQuality(indexer.getEndpointsMap(), indexer.getSchemasMap(), spec);
+        const formatted = truncateContent(
+          formatter.formatQualityReport(report, severity, limit),
+          config.maxResponseChars
+        );
+        return { content: [{ type: 'text', text: formatted }] };
+      })
+    );
+
+    server.tool(
+      'health',
+      'Report readiness status and index statistics. Useful for readiness probes.',
+      () => runTool('health', async () => getHealthResult())
+    );
+  }
+
+  // ── Initialization ────────────────────────────────────────────────────────────
 
   async function initialize(): Promise<void> {
     const start = Date.now();
@@ -230,214 +310,10 @@ export function createApp(config: AppConfig, logger: Logger) {
     });
   }
 
-  function notReady(): ToolResponse {
-    return {
-      content: [{ type: 'text', text: 'Server is still initializing. Please retry shortly.' }],
-      isError: true,
-      _meta: { errorCode: 'NOT_READY' },
-    };
-  }
-
-  function notFound(message: string): ToolResponse {
-    return {
-      content: [{ type: 'text', text: message }],
-      isError: true,
-      _meta: { errorCode: 'NOT_FOUND' },
-    };
-  }
-
-  async function handleToolRequest(name: string, args: Record<string, unknown>): Promise<ToolResponse> {
-    if (!initialized && name !== 'health') {
-      return notReady();
-    }
-
-    const toolStart = Date.now();
-
-    try {
-      metrics.recordToolCall(name);
-
-      let result: ToolResponse;
-
-      switch (name) {
-        case 'get-endpoint-docs': {
-          const method = requireEnum(args, 'method', HTTP_METHODS);
-          const path = requireString(args, 'path');
-          const endpoint = indexer.findEndpoint(method, path);
-
-          if (!endpoint) {
-            metrics.recordError();
-            result = notFound(
-              `Endpoint not found: ${method} ${path}\n\nTry using 'search-endpoints' to discover available endpoints.`
-            );
-            break;
-          }
-
-          const docs = truncateContent(formatter.formatEndpointDocs(endpoint), config.maxResponseChars);
-          result = { content: [{ type: 'text', text: docs }] };
-          break;
-        }
-
-        case 'search-endpoints': {
-          const query = requireString(args, 'query');
-          const limit = optionalNumber(args, 'limit', 10, 1, 100);
-          const spec = optionalString(args, 'spec');
-          const results = indexer.searchEndpoints(query, limit, spec);
-          const formatted = truncateContent(formatter.formatSearchResults(results, query), config.maxResponseChars);
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'get-schema': {
-          const schemaName = requireString(args, 'schemaName');
-          const schema = indexer.getSchema(schemaName);
-
-          if (!schema) {
-            metrics.recordError();
-            const allSchemas = indexer.getAllSchemaNames();
-            result = notFound(
-              `Schema '${schemaName}' not found.\n\nUse 'list-schemas' to browse available schemas. ` +
-              `Available (first 20): ${allSchemas.slice(0, 20).join(', ')}${allSchemas.length > 20 ? '...' : ''}`
-            );
-            break;
-          }
-
-          const formatted = truncateContent(formatter.formatSchema(schemaName, schema), config.maxResponseChars);
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'list-tags': {
-          const spec = optionalString(args, 'spec');
-          const tags = indexer.getAllTags(spec);
-          const formatted = truncateContent(formatter.formatTags(tags), config.maxResponseChars);
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'list-schemas': {
-          const prefix = optionalString(args, 'prefix');
-          const limit = optionalNumber(args, 'limit', 50, 1, 500);
-          const spec = optionalString(args, 'spec');
-          const { names, total } = indexer.listSchemas(prefix, limit, spec);
-          const formatted = truncateContent(formatter.formatSchemaList(names, total), config.maxResponseChars);
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'get-endpoints-by-tag': {
-          const tag = requireString(args, 'tag');
-          const endpoints = indexer.getEndpointsByTag(tag);
-          const formatted = truncateContent(
-            formatter.formatEndpointsByTag(tag, endpoints),
-            config.maxResponseChars
-          );
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'generate-example': {
-          const method = requireEnum(args, 'method', HTTP_METHODS);
-          const path = requireString(args, 'path');
-          const endpoint = indexer.findEndpoint(method, path);
-
-          if (!endpoint) {
-            metrics.recordError();
-            result = notFound(`Endpoint not found: ${method} ${path}`);
-            break;
-          }
-
-          const requestBody = endpoint.operation.requestBody as OpenAPIV3.RequestBodyObject | undefined;
-          const schema = requestBody?.content?.['application/json']?.schema as OpenAPIV3.SchemaObject | undefined;
-
-          if (!schema) {
-            result = {
-              content: [{ type: 'text', text: `No request body schema for ${method} ${path}` }],
-            };
-            break;
-          }
-
-          const example = generateExample(schema);
-          const md = truncateContent(
-            formatter.formatGeneratedExample(method, path, example),
-            config.maxResponseChars
-          );
-          result = { content: [{ type: 'text', text: md }] };
-          break;
-        }
-
-        case 'spec-quality-report': {
-          const severityArg = optionalString(args, 'severity') ?? 'warning';
-          const severity = (['error', 'warning', 'info'] as const).includes(severityArg as 'error' | 'warning' | 'info')
-            ? (severityArg as 'error' | 'warning' | 'info')
-            : 'warning';
-          const spec = optionalString(args, 'spec');
-          const limit = optionalNumber(args, 'limit', 50, 1, 500);
-          const report = analyzeSpecQuality(indexer.getEndpointsMap(), indexer.getSchemasMap(), spec);
-          const formatted = truncateContent(
-            formatter.formatQualityReport(report, severity, limit),
-            config.maxResponseChars
-          );
-          result = { content: [{ type: 'text', text: formatted }] };
-          break;
-        }
-
-        case 'health': {
-          const stats = indexer.getStats();
-          const snapshot = metrics.snapshot();
-          const ready = initialized;
-          const cacheInfo = `cacheHits: ${snapshot.cacheHits}, cacheMisses: ${snapshot.cacheMisses}`;
-          const text = truncateContent(
-            `# Health\n\n` +
-            `- ready: ${ready}\n` +
-            `- endpoints: ${stats.endpointCount}\n` +
-            `- schemas: ${stats.schemaCount}\n` +
-            `- tags: ${stats.tagCount}\n` +
-            `- specs: ${stats.specs.join(', ') || 'none'}\n` +
-            `- maxResponseChars: ${config.maxResponseChars}\n` +
-            `- totalRequests: ${snapshot.totalRequests}\n` +
-            `- totalErrors: ${snapshot.totalErrors}\n` +
-            `- toolCalls: ${Object.entries(snapshot.toolCalls).map(([k, v]) => `${k}:${v}`).join(', ') || 'none'}\n` +
-            `- startupMs: ${snapshot.startupMs ?? 'n/a'}\n` +
-            `- ${cacheInfo}\n`,
-            config.maxResponseChars
-          );
-          result = { content: [{ type: 'text', text }] };
-          break;
-        }
-
-        default:
-          throw new Error(`Unknown tool: ${name}`);
-      }
-
-      metrics.recordToolLatency(name, Date.now() - toolStart);
-      return result;
-
-    } catch (error) {
-      metrics.recordToolLatency(name, Date.now() - toolStart);
-
-      if (error instanceof ValidationError) {
-        return {
-          content: [{ type: 'text', text: error.message }],
-          isError: true,
-          _meta: { errorCode: 'INVALID_INPUT' },
-        };
-      }
-
-      const rawMessage = error instanceof Error ? error.message : String(error);
-      metrics.recordError();
-      logger.error('Tool handler error', { tool: name, error: rawMessage });
-      return {
-        content: [{ type: 'text', text: 'An internal error occurred. Check server logs for details.' }],
-        isError: true,
-        _meta: { errorCode: 'INTERNAL_ERROR' },
-      };
-    }
-  }
-
   return {
     initialize,
-    getTools,
-    handleToolRequest,
+    registerTools,
+    getHealthResult,
     isInitialized: () => initialized,
     metrics,
   };

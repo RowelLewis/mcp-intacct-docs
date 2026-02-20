@@ -54,7 +54,7 @@ For other clients (Cursor, Continue, generic stdio), see `docs/clients/`.
 | `get-endpoints-by-tag` | All endpoints under a specific tag. Use `list-tags` first to find tag names. |
 | `generate-example` | Generates a realistic JSON request body for any endpoint, inferred from its schema. |
 | `spec-quality-report` | Scores documentation quality (0–100) and lists issues by severity. |
-| `health` | Readiness status, index counts, cache stats, and startup timing. |
+| `health` | Readiness status, index counts, and startup timing. |
 
 Full parameter reference, error codes, and examples: [`docs/public-contract.md`](docs/public-contract.md).
 
@@ -65,10 +65,11 @@ Full parameter reference, error codes, and examples: [`docs/public-contract.md`]
 | `SPEC_DIR` | `../data/sage-intacct-rest-api` | Directory scanned for `*.openapi.yaml` files |
 | `TRANSPORT` | `stdio` | `stdio` or `http` |
 | `HTTP_PORT` | `3000` | Port when using HTTP transport |
+| `HTTP_HOST` | `127.0.0.1` | Bind address for HTTP transport (`0.0.0.0` for all interfaces) |
 | `MAX_RESPONSE_CHARS` | `12000` | Response size cap — output is truncated with a notice when exceeded |
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, or `debug` |
-| `CACHE_TTL_MS` | `300000` | HTTP transport cache TTL (5 min default) |
-| `CACHE_MAX_SIZE` | `100` | Max cached responses before LRU eviction |
+| `MAX_BODY_BYTES` | `1048576` | Maximum HTTP request body size in bytes |
+| `RATE_LIMIT_RPM` | `60` | Max requests per minute per IP (HTTP transport) |
 
 ## Development
 
@@ -97,7 +98,7 @@ src/
 │   ├── cache.ts
 │   └── spec-quality.ts
 └── transport/
-    ├── http-server.ts      # REST transport (/tools, /call, /health)
+    ├── http-server.ts      # MCP Streamable HTTP transport + GET /health
     └── stdio.ts            # MCP stdio wrapper
 ```
 
@@ -112,7 +113,7 @@ docker build -t mcp-intacct-doc-server .
 docker run -i -e SPEC_DIR=/app/data/sage-intacct-rest-api mcp-intacct-doc-server
 ```
 
-**HTTP transport** (for non-MCP clients):
+**HTTP transport** (MCP Streamable HTTP — for URL-based MCP clients):
 
 ```bash
 TRANSPORT=http HTTP_PORT=3000 npm start
@@ -122,7 +123,7 @@ TRANSPORT=http HTTP_PORT=3000 npm start
 
 ## Operations
 
-- **Health:** call the `health` tool — returns readiness, counts, cache hits/misses, and startup duration.
+- **Health:** call the `health` tool — returns readiness, index counts, and startup duration. Or hit `GET /health` when running in HTTP mode.
 - **Logs:** structured JSON on stderr. Adjust verbosity with `LOG_LEVEL`.
 - **Runbook:** [`docs/ops-runbook.md`](docs/ops-runbook.md)
 

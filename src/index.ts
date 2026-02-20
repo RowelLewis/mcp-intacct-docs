@@ -1,11 +1,6 @@
 #!/usr/bin/env node
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { startHttpServer } from './transport/http-server.js';
@@ -19,13 +14,13 @@ const __dirname = path.dirname(__filename);
 
 /**
  * Main MCP Server
- * 
+ *
  * Uncle Bob's Clean Architecture in action:
  * - Entities: OpenAPI specs (external)
- * - Use Cases: Tool handlers (business logic)
+ * - Use Cases: Tool handlers (business logic in app.ts)
  * - Interface Adapters: SpecLoader, APIIndexer, ResponseFormatter
- * - Frameworks: MCP SDK
- * 
+ * - Frameworks: MCP SDK (McpServer, transports)
+ *
  * Dependencies point inward. Core business logic has no knowledge of MCP.
  */
 
@@ -34,49 +29,34 @@ const logger = new Logger(config.logLevel);
 const app = createApp(config, logger);
 
 /**
- * Create and configure MCP server.
+ * Factory that creates a configured McpServer with all tools registered.
+ * Called once for stdio, or once per HTTP request in stateless HTTP mode.
  */
-const server = new Server(
-  {
+function createMcpServer(): McpServer {
+  const server = new McpServer({
     name: 'intacct-doc-server',
     version: '1.0.0',
-  },
-  {
-    capabilities: {
-      tools: {},
-    },
-  }
-);
-
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  return {
-    tools: app.getTools(),
-  };
-});
-
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  return app.handleToolRequest(request.params.name, request.params.arguments as Record<string, unknown>);
-});
+  });
+  app.registerTools(server);
+  return server;
+}
 
 async function main() {
   await app.initialize();
-  
+
   if (config.transport === 'http') {
     await startHttpServer({
       port: config.httpPort,
       host: config.httpHost,
       logger,
-      getTools: app.getTools,
-      handleToolRequest: app.handleToolRequest,
-      cacheTtlMs: config.cacheTtlMs,
-      cacheMaxSize: config.cacheMaxSize,
+      createMcpServer,
+      handleHealthRequest: () => Promise.resolve(app.getHealthResult()),
       maxBodyBytes: config.maxBodyBytes,
       rateLimitRpm: config.rateLimitRpm,
-      metrics: app.metrics,
     });
     logger.info('Sage Intacct Documentation MCP Server running over HTTP', { host: config.httpHost, port: config.httpPort });
   } else {
-    await startStdioServer(server, logger);
+    await startStdioServer(createMcpServer(), logger);
   }
 }
 
