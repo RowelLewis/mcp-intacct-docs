@@ -12,7 +12,11 @@
     "watch": "tsc --watch",
     "start": "node build/index.js",
     "dev": "tsx watch src/index.ts",
-    "test": "tsx test/formatter.test.ts && tsx test/fuzzy.test.ts && tsx test/validate.test.ts && tsx test/cache.test.ts && tsx test/example-generator.test.ts && tsx test/indexer.test.ts && tsx test/spec-quality.test.ts && tsx test/app-tools.test.ts && tsx test/http-server.test.ts"
+    "test": "tsx test/formatter.test.ts && tsx test/fuzzy.test.ts && tsx test/validate.test.ts && tsx test/cache.test.ts && tsx test/example-generator.test.ts && tsx test/indexer.test.ts && tsx test/spec-quality.test.ts && tsx test/app-tools.test.ts && tsx test/http-server.test.ts",
+    "deploy:setup": "node scripts/deploy-setup.js",
+    "deploy:push": "node scripts/deploy-push.js",
+    "deploy:logs": "node scripts/deploy-logs.js",
+    "deploy:clean": "node scripts/deploy-clean.js"
   },
   "keywords": [
     "mcp",
@@ -25,6 +29,7 @@
   "dependencies": {
     "@apidevtools/swagger-parser": "^12.1.0",
     "@modelcontextprotocol/sdk": "^1.26.0",
+    "archiver": "^6.0.1",
     "openapi-types": "^12.1.3"
   },
   "devDependencies": {

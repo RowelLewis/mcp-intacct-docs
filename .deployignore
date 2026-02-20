@@ -1,0 +1,63 @@
+# Deployment exclusions
+# Files/folders NOT included in the ZIP sent to App Service
+
+# Git
+.git
+.github
+.gitignore
+.gitattributes
+
+# Node
+node_modules/.bin
+node_modules/.cache
+node_modules/.package-lock.json
+npm-debug.log
+yarn-error.log
+
+# Development
+src/
+tsconfig.json
+test/
+.eslintrc.json
+.prettierrc.json
+tslint.json
+
+# CI/CD
+.github/workflows
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Documentation
+docs/
+README.md
+CHANGELOG.md
+
+# Scripts (except deploy-* for reference)
+scripts/
+
+# Misc
+.env
+.env.local
+.env.*.local
+*.log
+*.pid
+*.seed
+.cache
+dist/
+coverage/
+.deploy-package.zip
+
+# Platform-specific
+__pycache__
+*.pyc
+.Ruby
+.bundle
+.byebug_history
+.rspec
