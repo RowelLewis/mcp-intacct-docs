@@ -52,7 +52,18 @@ class NoopLogger {
   error() {}
 }
 
-async function withServer(initializing: boolean, fn: (port: number) => Promise<void>) {
+interface WithServerOptions {
+  initializing?: boolean;
+  maxBodyBytes?: number;
+  rateLimitRpm?: number;
+}
+
+async function withServer(initializingOrOpts: boolean | WithServerOptions, fn: (port: number) => Promise<void>) {
+  const opts: WithServerOptions = typeof initializingOrOpts === 'boolean'
+    ? { initializing: initializingOrOpts }
+    : initializingOrOpts;
+  const { initializing = false, maxBodyBytes, rateLimitRpm } = opts;
+
   const logger = new NoopLogger();
   const server = http.createServer(); // placeholder to get a port
   server.listen(0);
@@ -66,6 +77,8 @@ async function withServer(initializing: boolean, fn: (port: number) => Promise<v
     logger: logger as any,
     getTools: () => fakeTools,
     handleToolRequest: createTestHandle(initializing),
+    ...(maxBodyBytes !== undefined && { maxBodyBytes }),
+    ...(rateLimitRpm !== undefined && { rateLimitRpm }),
   });
 
   try {
@@ -73,6 +86,32 @@ async function withServer(initializing: boolean, fn: (port: number) => Promise<v
   } finally {
     await new Promise<void>((resolve) => running.close(() => resolve()));
   }
+}
+
+function sendRawBody(port: number, body: Buffer): Promise<{ status: number; json: any }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/call',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': body.length },
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        try {
+          resolve({ status: res.statusCode ?? 0, json: text ? JSON.parse(text) : {} });
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
 }
 
 async function run() {
@@ -117,6 +156,27 @@ async function run() {
     const res = await requestJSON({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' });
     assert.strictEqual(res.status, 200);
     assert.ok(res.json.content[0].text.includes('ok'));
+  });
+
+  // 413 body too large
+  await withServer({ maxBodyBytes: 64 }, async (port) => {
+    const largeBody = Buffer.alloc(128, 'x');
+    const res = await sendRawBody(port, largeBody);
+    assert.strictEqual(res.status, 413);
+    assert.ok(res.json.error.includes('too large'));
+  });
+
+  // 429 rate limiting
+  await withServer({ rateLimitRpm: 2 }, async (port) => {
+    // First two should succeed
+    const r1 = await requestJSON({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' });
+    assert.strictEqual(r1.status, 200);
+    const r2 = await requestJSON({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' });
+    assert.strictEqual(r2.status, 200);
+    // Third should be rate limited
+    const r3 = await requestJSON({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' });
+    assert.strictEqual(r3.status, 429);
+    assert.ok(r3.json.error.includes('Too many'));
   });
 
   console.log('http-server tests passed');

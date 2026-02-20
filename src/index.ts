@@ -64,17 +64,24 @@ async function main() {
   if (config.transport === 'http') {
     await startHttpServer({
       port: config.httpPort,
+      host: config.httpHost,
       logger,
       getTools: app.getTools,
       handleToolRequest: app.handleToolRequest,
+      cacheTtlMs: config.cacheTtlMs,
+      cacheMaxSize: config.cacheMaxSize,
+      maxBodyBytes: config.maxBodyBytes,
+      rateLimitRpm: config.rateLimitRpm,
+      metrics: app.metrics,
     });
-    logger.info('Sage Intacct Documentation MCP Server running over HTTP', { port: config.httpPort });
+    logger.info('Sage Intacct Documentation MCP Server running over HTTP', { host: config.httpHost, port: config.httpPort });
   } else {
     await startStdioServer(server, logger);
   }
 }
 
 main().catch((error) => {
-  console.error('[Server] Fatal error:', error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[Server] Fatal error: ${message}`);
   process.exit(1);
 });

@@ -22,7 +22,11 @@ export class SpecLoader {
       // - Validates OpenAPI structure  
       // - Resolves all $ref pointers
       // - Handles circular references
-      const api = await SwaggerParser.dereference(path) as OpenAPIV3.Document;
+      const api = await SwaggerParser.dereference(path, {
+        resolve: {
+          http: false,
+        },
+      }) as OpenAPIV3.Document;
       this.specs.set(name, api);
       
       const pathCount = Object.keys(api.paths || {}).length;

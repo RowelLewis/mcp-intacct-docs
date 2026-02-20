@@ -1,15 +1,26 @@
-# Node
+# Dependencies
 node_modules/
-npm-debug.log*
-pnpm-debug.log*
-yarn-error.log*
-.tsbuildinfo
-dist/
-build/
 
-# Env
+# Build output
+build/
+dist/
+*.tsbuildinfo
+
+# Environment
 .env
 .env.local
 
+# Local config (machine-specific)
+.mcp.json
+.vscode/
+.claude/settings.local.json
+
+# Logs
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
 # OS
 .DS_Store
+
+docs/

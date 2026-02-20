@@ -8,7 +8,12 @@ export interface AppConfig {
   maxResponseChars: number;
   transport: TransportKind;
   httpPort: number;
+  httpHost: string;
   logLevel?: string;
+  cacheTtlMs: number;
+  cacheMaxSize: number;
+  maxBodyBytes: number;
+  rateLimitRpm: number;
 }
 
 export function loadConfig(baseDir: string): AppConfig {
@@ -17,6 +22,11 @@ export function loadConfig(baseDir: string): AppConfig {
 
   const maxResponseChars = clampLimit(process.env.MAX_RESPONSE_CHARS, 12000);
   const httpPort = clampLimit(process.env.HTTP_PORT, 3000);
+  const cacheTtlMs = Math.min(clampLimit(process.env.CACHE_TTL_MS, 300_000), 3_600_000);
+  const cacheMaxSize = Math.min(clampLimit(process.env.CACHE_MAX_SIZE, 100), 10_000);
+  const maxBodyBytes = clampLimit(process.env.MAX_BODY_BYTES, 1_048_576);
+  const rateLimitRpm = clampLimit(process.env.RATE_LIMIT_RPM, 60);
+  const httpHost = process.env.HTTP_HOST || '127.0.0.1';
 
   const specDir = process.env.SPEC_DIR || path.join(baseDir, '..', 'data', 'sage-intacct-rest-api');
 
@@ -25,6 +35,11 @@ export function loadConfig(baseDir: string): AppConfig {
     maxResponseChars,
     transport,
     httpPort,
+    httpHost,
     logLevel: process.env.LOG_LEVEL,
+    cacheTtlMs,
+    cacheMaxSize,
+    maxBodyBytes,
+    rateLimitRpm,
   };
 }

@@ -1,8 +1,8 @@
 import { OpenAPIV3 } from 'openapi-types';
+import { fuzzyScore } from './fuzzy.js';
 
 /**
  * Data structures for indexed endpoint information.
- * Clean interfaces - Open/Closed Principle in action.
  */
 export interface EndpointInfo {
   path: string;
@@ -16,22 +16,22 @@ export interface SearchResult {
   score: number;
 }
 
+interface SchemaEntry {
+  schema: OpenAPIV3.SchemaObject;
+  specName: string;
+}
+
 /**
  * APIIndexer: Single Responsibility - Build and maintain searchable indexes.
- * 
- * Uncle Bob: "Gather together the things that change for the same reasons. 
- * Separate those things that change for different reasons."
- * 
- * This class indexes. It doesn't load specs. It doesn't format responses.
  */
 export class APIIndexer {
   // Fast O(1) lookups
   private endpoints = new Map<string, EndpointInfo>();
-  private schemas = new Map<string, OpenAPIV3.SchemaObject>();
+  private schemas = new Map<string, SchemaEntry>();
   private tags = new Map<string, EndpointInfo[]>();
   private operationIds = new Map<string, EndpointInfo>();
   private specNames = new Set<string>();
-  
+
   /**
    * Build all indexes from a loaded OpenAPI spec.
    */
@@ -39,38 +39,28 @@ export class APIIndexer {
     this.specNames.add(specName);
     this.indexPaths(spec, specName);
     this.indexSchemas(spec, specName);
-    
-    const endpointCount = this.endpoints.size;
-    const schemaCount = this.schemas.size;
-    console.error(`[APIIndexer] Indexed ${endpointCount} endpoints, ${schemaCount} schemas for '${specName}'`);
+
+    console.error(`[APIIndexer] Indexed ${this.endpoints.size} endpoints, ${this.schemas.size} schemas for '${specName}'`);
   }
-  
-  /**
-   * Index all paths and operations.
-   */
+
   private indexPaths(spec: OpenAPIV3.Document, specName: string): void {
     if (!spec.paths) return;
-    
+
     for (const [path, pathItem] of Object.entries(spec.paths)) {
       if (!pathItem) continue;
-      
-      // Index each HTTP method
+
       for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
         const operation = pathItem[method];
         if (!operation) continue;
-        
+
         const info: EndpointInfo = { path, method: method.toUpperCase(), operation, specName };
-        
-        // Primary index: method:path
         const key = `${method.toUpperCase()}:${path}`;
         this.endpoints.set(key, info);
-        
-        // Secondary index: operationId
+
         if (operation.operationId) {
           this.operationIds.set(operation.operationId, info);
         }
-        
-        // Tertiary index: tags
+
         if (operation.tags) {
           for (const tag of operation.tags) {
             if (!this.tags.has(tag)) {
@@ -82,108 +72,128 @@ export class APIIndexer {
       }
     }
   }
-  
-  /**
-   * Index all component schemas.
-   */
+
   private indexSchemas(spec: OpenAPIV3.Document, specName: string): void {
     if (!spec.components?.schemas) return;
-    
+
     for (const [name, schema] of Object.entries(spec.components.schemas)) {
-      // Schemas are already dereferenced by swagger-parser
-      this.schemas.set(name, schema as OpenAPIV3.SchemaObject);
+      this.schemas.set(name, { schema: schema as OpenAPIV3.SchemaObject, specName });
     }
   }
-  
-  /**
-   * Find endpoint by method and path (exact match).
-   */
+
   findEndpoint(method: string, path: string): EndpointInfo | undefined {
     return this.endpoints.get(`${method.toUpperCase()}:${path}`);
   }
-  
-  /**
-   * Find endpoint by operation ID.
-   */
+
   findByOperationId(operationId: string): EndpointInfo | undefined {
     return this.operationIds.get(operationId);
   }
-  
+
   /**
-   * Search endpoints by query string.
-   * Simple but effective: substring matching across path, summary, description.
+   * Search endpoints using fuzzy multi-term matching.
+   * Each term must match at least one field; results ranked by average score.
    */
-  searchEndpoints(query: string, limit: number = 10): SearchResult[] {
-    const lowerQuery = query.toLowerCase();
+  searchEndpoints(query: string, limit: number = 10, specName?: string): SearchResult[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return [];
+
     const results: SearchResult[] = [];
-    
-    for (const [key, info] of this.endpoints) {
-      let score = 0;
-      
-      // Score path matches higher
-      if (info.path.toLowerCase().includes(lowerQuery)) {
-        score += 10;
+    const MIN_SCORE = 0.15;
+
+    const fields = (info: EndpointInfo) => [
+      { text: info.path, weight: 10 },
+      { text: info.operation.operationId ?? '', weight: 8 },
+      { text: info.operation.summary ?? '', weight: 5 },
+      { text: info.operation.description ?? '', weight: 3 },
+    ];
+
+    for (const [, info] of this.endpoints) {
+      if (specName && info.specName !== specName) continue;
+
+      let totalScore = 0;
+      let allTermsFound = true;
+
+      for (const term of terms) {
+        let bestTermScore = 0;
+        for (const { text, weight } of fields(info)) {
+          const s = fuzzyScore(term, text) * weight;
+          if (s > bestTermScore) bestTermScore = s;
+        }
+        if (bestTermScore < MIN_SCORE) {
+          allTermsFound = false;
+          break;
+        }
+        totalScore += bestTermScore;
       }
-      
-      // Score summary matches
-      if (info.operation.summary?.toLowerCase().includes(lowerQuery)) {
-        score += 5;
-      }
-      
-      // Score description matches
-      if (info.operation.description?.toLowerCase().includes(lowerQuery)) {
-        score += 3;
-      }
-      
-      // Score operationId matches
-      if (info.operation.operationId?.toLowerCase().includes(lowerQuery)) {
-        score += 8;
-      }
-      
-      if (score > 0) {
-        results.push({ endpoint: info, score });
+
+      if (allTermsFound) {
+        results.push({ endpoint: info, score: totalScore / terms.length });
       }
     }
-    
-    // Sort by score descending, limit results
-    return results
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+
+    return results.sort((a, b) => b.score - a.score).slice(0, limit);
   }
-  
-  /**
-   * Get all endpoints for a tag.
-   */
+
   getEndpointsByTag(tag: string): EndpointInfo[] {
     return this.tags.get(tag) || [];
   }
-  
+
   /**
-   * Get all tags with metadata.
+   * Get all tags, optionally filtered by spec name.
    */
-  getAllTags(): Array<{ name: string; count: number }> {
+  getAllTags(specName?: string): Array<{ name: string; count: number }> {
     return Array.from(this.tags.entries())
-      .map(([name, endpoints]) => ({ name, count: endpoints.length }))
+      .map(([name, endpoints]) => {
+        const filtered = specName ? endpoints.filter(e => e.specName === specName) : endpoints;
+        return { name, count: filtered.length };
+      })
+      .filter(({ count }) => count > 0)
       .sort((a, b) => a.name.localeCompare(b.name));
   }
-  
-  /**
-   * Get schema by name.
-   */
+
   getSchema(name: string): OpenAPIV3.SchemaObject | undefined {
-    return this.schemas.get(name);
+    return this.schemas.get(name)?.schema;
   }
-  
+
   /**
-   * Get all schema names.
+   * List schema names, optionally filtered by prefix and/or spec name.
    */
+  listSchemas(prefix?: string, limit: number = 50, specName?: string): { names: string[]; total: number } {
+    let names = Array.from(this.schemas.entries())
+      .filter(([, entry]) => !specName || entry.specName === specName)
+      .map(([name]) => name)
+      .sort();
+
+    if (prefix) {
+      const lowerPrefix = prefix.toLowerCase();
+      names = names.filter(n => n.toLowerCase().startsWith(lowerPrefix));
+    }
+
+    return { names: names.slice(0, limit), total: names.length };
+  }
+
   getAllSchemaNames(): string[] {
     return Array.from(this.schemas.keys()).sort();
   }
 
+  getLoadedSpecs(): string[] {
+    return Array.from(this.specNames).sort();
+  }
+
   /**
-   * Get basic index statistics for observability and health checks.
+   * Expose raw endpoint map for quality analysis.
    */
+  getEndpointsMap(): Map<string, EndpointInfo> {
+    return this.endpoints;
+  }
+
+  /**
+   * Expose raw schema map (values only) for quality analysis.
+   */
+  getSchemasMap(): Map<string, OpenAPIV3.SchemaObject> {
+    return new Map(Array.from(this.schemas.entries()).map(([k, v]) => [k, v.schema]));
+  }
+
   getStats(): { endpointCount: number; schemaCount: number; tagCount: number; specs: string[] } {
     return {
       endpointCount: this.endpoints.size,
