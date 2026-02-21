@@ -2,6 +2,7 @@
  * Integration tests for app.ts tool handlers.
  * Uses a mock app with in-memory indexer data.
  */
+import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { APIIndexer } from '../src/core/indexer.js';
 import { ResponseFormatter } from '../src/core/formatter.js';
@@ -12,7 +13,6 @@ import { generateExample } from '../src/core/example-generator.js';
 import { analyzeSpecQuality } from '../src/core/spec-quality.js';
 import { OpenAPIV3 } from 'openapi-types';
 
-// Build a test indexer
 const indexer = new APIIndexer();
 const formatter = new ResponseFormatter();
 
@@ -70,157 +70,204 @@ const testSpec: OpenAPIV3.Document = {
 
 indexer.buildIndexes(testSpec, 'test');
 
-// ── list-schemas ──────────────────────────────────────────────────────────────
+describe('list-schemas', () => {
+  test('returns all schemas', () => {
+    const { names, total } = indexer.listSchemas();
+    assert.strictEqual(total, 3);
+    assert.ok(names.includes('gl-account'));
+  });
 
-const { names: allNames, total: allTotal } = indexer.listSchemas();
-assert.strictEqual(allTotal, 3);
-assert.ok(allNames.includes('gl-account'));
+  test('prefix filter works', () => {
+    const { names } = indexer.listSchemas('gl');
+    assert.ok(names.every(n => n.startsWith('gl')));
+    assert.ok(!names.includes('ap-vendor'));
+  });
 
-const { names: glNames } = indexer.listSchemas('gl');
-assert.ok(glNames.every(n => n.startsWith('gl')), 'prefix filter should work');
-assert.ok(!glNames.includes('ap-vendor'));
+  test('unknown prefix returns empty', () => {
+    const { names } = indexer.listSchemas('zzz');
+    assert.strictEqual(names.length, 0);
+  });
 
-const { names: empty } = indexer.listSchemas('zzz');
-assert.strictEqual(empty.length, 0, 'unknown prefix should return empty');
+  test('limit is respected', () => {
+    const { names } = indexer.listSchemas(undefined, 1);
+    assert.strictEqual(names.length, 1);
+  });
 
-const { names: limited } = indexer.listSchemas(undefined, 1);
-assert.strictEqual(limited.length, 1, 'limit should be respected');
+  test('formatter output includes schema names and count', () => {
+    const { names, total } = indexer.listSchemas();
+    const md = formatter.formatSchemaList(names, total);
+    assert.ok(md.includes('gl-account'));
+    assert.ok(md.includes('3 of 3'));
+  });
+});
 
-// formatter output
-const listMd = formatter.formatSchemaList(allNames, allTotal);
-assert.ok(listMd.includes('gl-account'));
-assert.ok(listMd.includes('3 of 3'));
+describe('get-endpoints-by-tag', () => {
+  test('returns endpoints for known tag', () => {
+    const endpoints = indexer.getEndpointsByTag('General Ledger');
+    assert.strictEqual(endpoints.length, 2);
+  });
 
-// ── get-endpoints-by-tag ──────────────────────────────────────────────────────
+  test('returns empty array for unknown tag', () => {
+    assert.deepStrictEqual(indexer.getEndpointsByTag('Unknown'), []);
+  });
 
-const glEndpoints = indexer.getEndpointsByTag('General Ledger');
-assert.strictEqual(glEndpoints.length, 2, 'General Ledger should have 2 endpoints');
+  test('formatter includes tag name and paths', () => {
+    const endpoints = indexer.getEndpointsByTag('General Ledger');
+    const md = formatter.formatEndpointsByTag('General Ledger', endpoints);
+    assert.ok(md.includes('General Ledger'));
+    assert.ok(md.includes('/objects/account'));
+  });
 
-const unknownEndpoints = indexer.getEndpointsByTag('Unknown');
-assert.deepStrictEqual(unknownEndpoints, []);
+  test('formatter includes suggestion for unknown tag', () => {
+    const md = formatter.formatEndpointsByTag('Unknown', []);
+    assert.ok(md.includes("No endpoints found for tag 'Unknown'"));
+    assert.ok(md.includes('list-tags'));
+  });
+});
 
-const tagMd = formatter.formatEndpointsByTag('General Ledger', glEndpoints);
-assert.ok(tagMd.includes('General Ledger'));
-assert.ok(tagMd.includes('/objects/account'));
+describe('generate-example', () => {
+  test('generates example with required and optional fields', () => {
+    const endpoint = indexer.findEndpoint('POST', '/objects/account');
+    assert.ok(endpoint);
+    const reqBody = endpoint!.operation.requestBody as OpenAPIV3.RequestBodyObject;
+    const schema = reqBody.content['application/json'].schema as OpenAPIV3.SchemaObject;
+    const example = generateExample(schema) as Record<string, unknown>;
+    assert.ok('name' in example);
+    assert.ok('code' in example);
+  });
 
-const emptyTagMd = formatter.formatEndpointsByTag('Unknown', []);
-assert.ok(emptyTagMd.includes("No endpoints found for tag 'Unknown'"));
-assert.ok(emptyTagMd.includes("list-tags"));
+  test('formatter output includes method, path, and JSON block', () => {
+    const endpoint = indexer.findEndpoint('POST', '/objects/account');
+    const reqBody = endpoint!.operation.requestBody as OpenAPIV3.RequestBodyObject;
+    const schema = reqBody.content['application/json'].schema as OpenAPIV3.SchemaObject;
+    const example = generateExample(schema) as Record<string, unknown>;
+    const md = formatter.formatGeneratedExample('POST', '/objects/account', example);
+    assert.ok(md.includes('POST /objects/account'));
+    assert.ok(md.includes('```json'));
+  });
+});
 
-// ── generate-example ──────────────────────────────────────────────────────────
+describe('spec-quality-report', () => {
+  test('analyzes spec and returns expected counts', () => {
+    const report = analyzeSpecQuality(indexer.getEndpointsMap(), indexer.getSchemasMap());
+    assert.strictEqual(report.totalEndpoints, 3);
+    assert.ok(report.score >= 0 && report.score <= 100);
+    assert.ok(report.summary.endpointsWithoutDescription > 0);
+  });
 
-const postEndpoint = indexer.findEndpoint('POST', '/objects/account');
-assert.ok(postEndpoint, 'should find POST /objects/account');
-const reqBody = postEndpoint!.operation.requestBody as OpenAPIV3.RequestBodyObject;
-const schema = reqBody.content['application/json'].schema as OpenAPIV3.SchemaObject;
-const example = generateExample(schema) as Record<string, unknown>;
-assert.ok('name' in example, 'required "name" should be in example');
-assert.ok('code' in example, '"code" should also be in example');
+  test('formatter output includes score and totals', () => {
+    const report = analyzeSpecQuality(indexer.getEndpointsMap(), indexer.getSchemasMap());
+    const md = formatter.formatQualityReport(report, 'warning', 50);
+    assert.ok(md.includes('Score'));
+    assert.ok(md.includes('Total endpoints'));
+  });
+});
 
-const exampleMd = formatter.formatGeneratedExample('POST', '/objects/account', example);
-assert.ok(exampleMd.includes('POST /objects/account'));
-assert.ok(exampleMd.includes('```json'));
-
-// ── spec-quality-report ───────────────────────────────────────────────────────
-
-const report = analyzeSpecQuality(indexer.getEndpointsMap(), indexer.getSchemasMap());
-assert.strictEqual(report.totalEndpoints, 3);
-assert.ok(report.score >= 0 && report.score <= 100);
-// List vendor has no description → should show up in issues
-assert.ok(report.summary.endpointsWithoutDescription > 0);
-
-const reportMd = formatter.formatQualityReport(report, 'warning', 50);
-assert.ok(reportMd.includes('Score'));
-assert.ok(reportMd.includes('Total endpoints'));
-
-// ── formatEndpointDocs: Example Object unwrapping (Bug 1) ────────────────────
-
-const opWithNamedExample = {
-  requestBody: {
-    required: true,
-    content: {
-      'application/json': {
-        schema: { type: 'object', properties: { id: { type: 'string' } } } as OpenAPIV3.SchemaObject,
-        examples: {
-          'Create something': { value: { id: 'test-123', name: 'Test' } },
+describe('formatEndpointDocs', () => {
+  test('named example: unwraps value wrapper', () => {
+    const op: OpenAPIV3.OperationObject = {
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: { type: 'object', properties: { id: { type: 'string' } } } as OpenAPIV3.SchemaObject,
+            examples: {
+              'Create something': { value: { id: 'test-123', name: 'Test' } },
+            },
+          },
         },
       },
-    },
-  },
-  responses: {},
-} as OpenAPIV3.OperationObject;
+      responses: {},
+    };
+    const md = formatter.formatEndpointDocs({ path: '/test', method: 'POST', operation: op, specName: 'test' });
+    assert.ok(md.includes('"id": "test-123"'));
+    assert.ok(!md.includes('"value"'));
+  });
 
-const namedExampleMd = formatter.formatEndpointDocs({
-  path: '/test',
-  method: 'POST',
-  operation: opWithNamedExample,
-  specName: 'test',
-});
-assert.ok(namedExampleMd.includes('"id": "test-123"'), 'should include payload id without value wrapper');
-assert.ok(!namedExampleMd.includes('"value"'), 'should NOT include "value" wrapper key');
-
-// ── formatEndpointDocs: allOf schema in request body (Bug 2) ─────────────────
-
-const opWithAllOf = {
-  requestBody: {
-    required: true,
-    content: {
-      'application/json': {
-        schema: {
-          allOf: [
-            { type: 'object', properties: { id: { type: 'string', example: 'V-001' }, name: { type: 'string', example: 'Acme' } } },
-            { type: 'object', required: ['id', 'name'] },
-          ],
-        } as OpenAPIV3.SchemaObject,
+  test('allOf schema: renders merged properties', () => {
+    const op: OpenAPIV3.OperationObject = {
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              allOf: [
+                { type: 'object', properties: { id: { type: 'string', example: 'V-001' }, name: { type: 'string', example: 'Acme' } } },
+                { type: 'object', required: ['id', 'name'] },
+              ],
+            } as OpenAPIV3.SchemaObject,
+          },
+        },
       },
-    },
-  },
-  responses: {},
-} as OpenAPIV3.OperationObject;
-
-const allOfMd = formatter.formatEndpointDocs({
-  path: '/test',
-  method: 'POST',
-  operation: opWithAllOf,
-  specName: 'test',
+      responses: {},
+    };
+    const md = formatter.formatEndpointDocs({ path: '/test', method: 'POST', operation: op, specName: 'test' });
+    assert.ok(md.includes('"id": "V-001"'));
+    assert.ok(md.includes('"name": "Acme"'));
+  });
 });
-assert.ok(allOfMd.includes('"id": "V-001"'), 'allOf: should render id property from merged schema');
-assert.ok(allOfMd.includes('"name": "Acme"'), 'allOf: should render name property from merged schema');
 
-// ── search with fuzzy ─────────────────────────────────────────────────────────
+describe('fuzzy search integration', () => {
+  test('typo returns results', () => {
+    const results = indexer.searchEndpoints('acount', 5);
+    assert.ok(results.length > 0);
+  });
 
-const fuzzyResults = indexer.searchEndpoints('acount', 5); // typo
-assert.ok(fuzzyResults.length > 0, 'fuzzy search should find results for "acount"');
+  test('multi-term search finds correct endpoint', () => {
+    const results = indexer.searchEndpoints('create account', 5);
+    assert.ok(results.length > 0);
+    assert.ok(results.some(r => r.endpoint.operation.operationId === 'createAccount'));
+  });
 
-const multiResults = indexer.searchEndpoints('create account', 5);
-assert.ok(multiResults.length > 0, 'multi-term search should return results');
-assert.ok(multiResults.some(r => r.endpoint.operation.operationId === 'createAccount'));
+  test('formatter output includes search results header', () => {
+    const results = indexer.searchEndpoints('create account', 5);
+    const md = formatter.formatSearchResults(results, 'create account');
+    assert.ok(md.includes('Search Results'));
+    assert.ok(md.includes('Relevance'));
+  });
 
-const searchMd = formatter.formatSearchResults(multiResults, 'create account');
-assert.ok(searchMd.includes('Search Results'));
-assert.ok(searchMd.includes('Relevance'));
+  test('no results includes query in output', () => {
+    const results = indexer.searchEndpoints('zzzzzzz', 5);
+    const md = formatter.formatSearchResults(results, 'zzzzzzz');
+    assert.ok(md.includes('zzzzzzz'));
+  });
+});
 
-const noResults = indexer.searchEndpoints('zzzzzzz', 5);
-const noResultMd = formatter.formatSearchResults(noResults, 'zzzzzzz');
-assert.ok(noResultMd.includes('zzzzzzz'));
+describe('validation helpers', () => {
+  test('requireString throws for missing field', () => {
+    assert.throws(() => requireString({}, 'method'), ValidationError);
+  });
 
-// ── validation ────────────────────────────────────────────────────────────────
+  test('requireEnum throws for invalid value', () => {
+    assert.throws(() => requireEnum({ method: 'INVALID' }, 'method', ['GET', 'POST'] as const), ValidationError);
+  });
 
-assert.throws(() => requireString({}, 'method'), ValidationError);
-assert.throws(() => requireEnum({ method: 'INVALID' }, 'method', ['GET', 'POST'] as const), ValidationError);
-assert.strictEqual(optionalString({}, 'spec'), undefined);
-assert.strictEqual(optionalNumber({}, 'limit', 10), 10);
+  test('optionalString returns undefined when absent', () => {
+    assert.strictEqual(optionalString({}, 'spec'), undefined);
+  });
 
-// ── metrics latency tracking ──────────────────────────────────────────────────
+  test('optionalNumber returns default when absent', () => {
+    assert.strictEqual(optionalNumber({}, 'limit', 10), 10);
+  });
+});
 
-const metrics = new Metrics();
-metrics.recordToolLatency('search-endpoints', 45);
-metrics.recordToolLatency('search-endpoints', 100);
-metrics.recordCacheHit();
-metrics.recordCacheMiss();
-const snap = metrics.snapshot();
-assert.ok('search-endpoints' in snap.toolLatencies, 'latencies should be tracked');
-assert.strictEqual(snap.cacheHits, 1);
-assert.strictEqual(snap.cacheMisses, 1);
+describe('metrics', () => {
+  test('tracks latency and cache hits/misses', () => {
+    const metrics = new Metrics();
+    metrics.recordToolLatency('search-endpoints', 45);
+    metrics.recordToolLatency('search-endpoints', 100);
+    metrics.recordCacheHit();
+    metrics.recordCacheMiss();
+    const snap = metrics.snapshot();
+    assert.ok('search-endpoints' in snap.toolLatencies);
+    assert.strictEqual(snap.cacheHits, 1);
+    assert.strictEqual(snap.cacheMisses, 1);
+  });
+});
 
-console.log('app-tools integration tests passed');
+describe('truncateContent', () => {
+  test('does not truncate under limit', () => {
+    const text = 'a'.repeat(50);
+    assert.strictEqual(truncateContent(text, 100), text);
+  });
+});

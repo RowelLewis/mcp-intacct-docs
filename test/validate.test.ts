@@ -1,46 +1,70 @@
+import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { ValidationError, requireString, optionalString, optionalNumber, requireEnum } from '../src/core/validate.js';
 
-// requireString — success
-assert.strictEqual(requireString({ name: 'alice' }, 'name'), 'alice');
-assert.strictEqual(requireString({ name: '  alice  ' }, 'name'), 'alice', 'should trim');
+describe('requireString', () => {
+  test('returns trimmed value', () => {
+    assert.strictEqual(requireString({ name: 'alice' }, 'name'), 'alice');
+    assert.strictEqual(requireString({ name: '  alice  ' }, 'name'), 'alice');
+  });
 
-// requireString — missing field throws
-assert.throws(() => requireString({}, 'name'), ValidationError, 'missing field should throw ValidationError');
-assert.throws(() => requireString({ name: '' }, 'name'), ValidationError, 'empty string should throw');
-assert.throws(() => requireString({ name: '   ' }, 'name'), ValidationError, 'whitespace-only should throw');
+  test('throws ValidationError for missing field', () => {
+    assert.throws(() => requireString({}, 'name'), ValidationError);
+  });
 
-// optionalString — present
-assert.strictEqual(optionalString({ x: 'hello' }, 'x'), 'hello');
-assert.strictEqual(optionalString({ x: '  ' }, 'x'), undefined, 'whitespace-only optional should return undefined');
+  test('throws ValidationError for empty or whitespace-only string', () => {
+    assert.throws(() => requireString({ name: '' }, 'name'), ValidationError);
+    assert.throws(() => requireString({ name: '   ' }, 'name'), ValidationError);
+  });
+});
 
-// optionalString — absent
-assert.strictEqual(optionalString({}, 'x'), undefined);
-assert.strictEqual(optionalString({ x: null }, 'x'), undefined);
+describe('optionalString', () => {
+  test('returns value when present', () => {
+    assert.strictEqual(optionalString({ x: 'hello' }, 'x'), 'hello');
+  });
 
-// optionalString — wrong type throws
-assert.throws(() => optionalString({ x: 42 }, 'x'), ValidationError);
+  test('returns undefined for whitespace-only', () => {
+    assert.strictEqual(optionalString({ x: '  ' }, 'x'), undefined);
+  });
 
-// optionalNumber — defaults
-assert.strictEqual(optionalNumber({}, 'n', 10), 10, 'should return default when absent');
-assert.strictEqual(optionalNumber({ n: 5 }, 'n', 10), 5);
-assert.strictEqual(optionalNumber({ n: '7' }, 'n', 10), 7, 'should coerce string to number');
+  test('returns undefined when absent or null', () => {
+    assert.strictEqual(optionalString({}, 'x'), undefined);
+    assert.strictEqual(optionalString({ x: null }, 'x'), undefined);
+  });
 
-// optionalNumber — min/max
-assert.throws(() => optionalNumber({ n: -1 }, 'n', 10, 0), ValidationError, 'below min should throw');
-assert.throws(() => optionalNumber({ n: 200 }, 'n', 10, 0, 100), ValidationError, 'above max should throw');
+  test('throws ValidationError for wrong type', () => {
+    assert.throws(() => optionalString({ x: 42 }, 'x'), ValidationError);
+  });
+});
 
-// optionalNumber — non-finite throws
-assert.throws(() => optionalNumber({ n: 'abc' }, 'n', 10), ValidationError, 'non-numeric string should throw');
+describe('optionalNumber', () => {
+  test('returns default when absent', () => {
+    assert.strictEqual(optionalNumber({}, 'n', 10), 10);
+  });
 
-// requireEnum — success
-assert.strictEqual(requireEnum({ method: 'get' }, 'method', ['GET', 'POST'] as const), 'GET', 'should uppercase');
-assert.strictEqual(requireEnum({ method: 'POST' }, 'method', ['GET', 'POST'] as const), 'POST');
+  test('returns parsed value', () => {
+    assert.strictEqual(optionalNumber({ n: 5 }, 'n', 10), 5);
+    assert.strictEqual(optionalNumber({ n: '7' }, 'n', 10), 7);
+  });
 
-// requireEnum — invalid value
-assert.throws(() => requireEnum({ method: 'DELETE' }, 'method', ['GET', 'POST'] as const), ValidationError);
+  test('throws ValidationError when below min or above max', () => {
+    assert.throws(() => optionalNumber({ n: -1 }, 'n', 10, 0), ValidationError);
+    assert.throws(() => optionalNumber({ n: 200 }, 'n', 10, 0, 100), ValidationError);
+  });
 
-// requireEnum — missing field
-assert.throws(() => requireEnum({}, 'method', ['GET', 'POST'] as const), ValidationError);
+  test('throws ValidationError for non-numeric string', () => {
+    assert.throws(() => optionalNumber({ n: 'abc' }, 'n', 10), ValidationError);
+  });
+});
 
-console.log('validate tests passed');
+describe('requireEnum', () => {
+  test('uppercases and returns matching value', () => {
+    assert.strictEqual(requireEnum({ method: 'get' }, 'method', ['GET', 'POST'] as const), 'GET');
+    assert.strictEqual(requireEnum({ method: 'POST' }, 'method', ['GET', 'POST'] as const), 'POST');
+  });
+
+  test('throws ValidationError for invalid value or missing field', () => {
+    assert.throws(() => requireEnum({ method: 'DELETE' }, 'method', ['GET', 'POST'] as const), ValidationError);
+    assert.throws(() => requireEnum({}, 'method', ['GET', 'POST'] as const), ValidationError);
+  });
+});

@@ -1,11 +1,11 @@
+import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { analyzeSpecQuality } from '../src/core/spec-quality.js';
 import { EndpointInfo } from '../src/core/indexer.js';
 import { OpenAPIV3 } from 'openapi-types';
 
 function makeEndpoint(method: string, path: string, op: Partial<OpenAPIV3.OperationObject>, specName = 'test'): [string, EndpointInfo] {
-  const key = `${method}:${path}`;
-  return [key, {
+  return [`${method}:${path}`, {
     path,
     method,
     operation: { responses: {}, ...op },
@@ -13,60 +13,62 @@ function makeEndpoint(method: string, path: string, op: Partial<OpenAPIV3.Operat
   }];
 }
 
-// Perfect endpoint: has summary, description, and response example
-const perfectEndpoints = new Map<string, EndpointInfo>([
-  makeEndpoint('GET', '/accounts', {
-    summary: 'List accounts',
-    description: 'Returns all accounts.',
-    responses: {
-      '200': {
-        description: 'Success',
-        content: { 'application/json': { schema: {}, example: [{ id: '1' }] } },
-      },
-    },
-  }),
-]);
+describe('analyzeSpecQuality', () => {
+  test('perfect endpoint scores positively with no issues', () => {
+    const endpoints = new Map<string, EndpointInfo>([
+      makeEndpoint('GET', '/accounts', {
+        summary: 'List accounts',
+        description: 'Returns all accounts.',
+        responses: {
+          '200': {
+            description: 'Success',
+            content: { 'application/json': { schema: {}, example: [{ id: '1' }] } },
+          },
+        },
+      }),
+    ]);
+    const schemas = new Map<string, OpenAPIV3.SchemaObject>([
+      ['Account', { type: 'object', description: 'An account', properties: { id: { type: 'string', description: 'The account ID' } } }],
+    ]);
 
-const perfectSchemas = new Map<string, OpenAPIV3.SchemaObject>([
-  ['Account', { type: 'object', description: 'An account', properties: { id: { type: 'string', description: 'The account ID' } } }],
-]);
+    const report = analyzeSpecQuality(endpoints, schemas);
+    assert.strictEqual(report.totalEndpoints, 1);
+    assert.strictEqual(report.totalSchemas, 1);
+    assert.strictEqual(report.summary.endpointsWithoutSummary, 0);
+    assert.strictEqual(report.summary.endpointsWithoutExamples, 0);
+    assert.ok(report.score > 0);
+  });
 
-const perfectReport = analyzeSpecQuality(perfectEndpoints, perfectSchemas);
-assert.strictEqual(perfectReport.totalEndpoints, 1);
-assert.strictEqual(perfectReport.totalSchemas, 1);
-assert.strictEqual(perfectReport.summary.endpointsWithoutSummary, 0, 'no missing summaries');
-assert.strictEqual(perfectReport.summary.endpointsWithoutExamples, 0, 'no missing examples');
-assert.ok(perfectReport.score > 0, 'score should be positive');
+  test('endpoint missing summary and description is flagged', () => {
+    const endpoints = new Map<string, EndpointInfo>([
+      makeEndpoint('POST', '/invoices', { responses: {} }),
+    ]);
+    const report = analyzeSpecQuality(endpoints, new Map());
+    assert.strictEqual(report.summary.endpointsWithoutSummary, 1);
+    assert.strictEqual(report.summary.endpointsWithoutDescription, 1);
+  });
 
-// Endpoint missing summary and description
-const badEndpoints = new Map<string, EndpointInfo>([
-  makeEndpoint('POST', '/invoices', { responses: {} }),
-]);
+  test('schema without description and property without description are flagged', () => {
+    const schemas = new Map<string, OpenAPIV3.SchemaObject>([
+      ['Invoice', { type: 'object', properties: { amount: { type: 'number' } } }],
+    ]);
+    const report = analyzeSpecQuality(new Map(), schemas);
+    assert.strictEqual(report.summary.schemasWithoutDescription, 1);
+    assert.strictEqual(report.summary.propertiesWithoutDescription, 1);
+  });
 
-const emptySchemas = new Map<string, OpenAPIV3.SchemaObject>();
-const badReport = analyzeSpecQuality(badEndpoints, emptySchemas);
-assert.strictEqual(badReport.summary.endpointsWithoutSummary, 1);
-assert.strictEqual(badReport.summary.endpointsWithoutDescription, 1);
+  test('spec filter only counts matching endpoints', () => {
+    const endpoints = new Map<string, EndpointInfo>([
+      makeEndpoint('GET', '/a', { summary: 'A' }, 'spec-a'),
+      makeEndpoint('GET', '/b', {}, 'spec-b'),
+    ]);
+    const report = analyzeSpecQuality(endpoints, new Map(), 'spec-a');
+    assert.strictEqual(report.totalEndpoints, 1);
+    assert.strictEqual(report.summary.endpointsWithoutSummary, 0);
+  });
 
-// Schema without description, property without description
-const undocSchemas = new Map<string, OpenAPIV3.SchemaObject>([
-  ['Invoice', { type: 'object', properties: { amount: { type: 'number' } } }],
-]);
-const schemaReport = analyzeSpecQuality(new Map(), undocSchemas);
-assert.strictEqual(schemaReport.summary.schemasWithoutDescription, 1);
-assert.strictEqual(schemaReport.summary.propertiesWithoutDescription, 1);
-
-// Spec filter — only count matching endpoints
-const multiSpecEndpoints = new Map<string, EndpointInfo>([
-  makeEndpoint('GET', '/a', { summary: 'A' }, 'spec-a'),
-  makeEndpoint('GET', '/b', {}, 'spec-b'),
-]);
-const filteredReport = analyzeSpecQuality(multiSpecEndpoints, emptySchemas, 'spec-a');
-assert.strictEqual(filteredReport.totalEndpoints, 1, 'spec filter should only count spec-a endpoints');
-assert.strictEqual(filteredReport.summary.endpointsWithoutSummary, 0, 'spec-a endpoint has a summary');
-
-// Empty spec returns score 100
-const emptyReport = analyzeSpecQuality(new Map(), new Map());
-assert.strictEqual(emptyReport.score, 100, 'empty spec should score 100');
-
-console.log('spec-quality tests passed');
+  test('empty spec scores 100', () => {
+    const report = analyzeSpecQuality(new Map(), new Map());
+    assert.strictEqual(report.score, 100);
+  });
+});

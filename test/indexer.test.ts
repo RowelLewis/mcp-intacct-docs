@@ -1,3 +1,4 @@
+import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { APIIndexer } from '../src/core/indexer.js';
 import { OpenAPIV3 } from 'openapi-types';
@@ -13,7 +14,6 @@ function makeSpec(specName: string, paths: OpenAPIV3.PathsObject, schemas: Recor
 
 const indexer = new APIIndexer();
 
-// Build a minimal spec with two endpoints in different specs
 const spec1 = makeSpec('spec-a', {
   '/accounts': {
     get: { operationId: 'listAccounts', summary: 'List accounts', tags: ['Accounting'], responses: {} },
@@ -38,83 +38,115 @@ const spec2 = makeSpec('spec-b', {
 indexer.buildIndexes(spec1, 'spec-a');
 indexer.buildIndexes(spec2, 'spec-b');
 
-// findEndpoint
-const found = indexer.findEndpoint('GET', '/accounts');
-assert.ok(found, 'should find GET /accounts');
-assert.strictEqual(found.specName, 'spec-a');
+describe('findEndpoint', () => {
+  test('finds an existing endpoint', () => {
+    const found = indexer.findEndpoint('GET', '/accounts');
+    assert.ok(found);
+    assert.strictEqual(found.specName, 'spec-a');
+  });
 
-assert.strictEqual(indexer.findEndpoint('DELETE', '/accounts'), undefined, 'non-existent endpoint should return undefined');
+  test('returns undefined for non-existent endpoint', () => {
+    assert.strictEqual(indexer.findEndpoint('DELETE', '/accounts'), undefined);
+  });
+});
 
-// searchEndpoints — exact match
-const exact = indexer.searchEndpoints('account', 10);
-assert.ok(exact.length > 0, 'should find results for "account"');
-assert.ok(exact[0].score > 0);
+describe('searchEndpoints', () => {
+  test('exact match returns results', () => {
+    const results = indexer.searchEndpoints('account', 10);
+    assert.ok(results.length > 0);
+    assert.ok(results[0].score > 0);
+  });
 
-// searchEndpoints — fuzzy typo
-const fuzzy = indexer.searchEndpoints('acount', 10); // typo
-assert.ok(fuzzy.length > 0, 'fuzzy search should find results for "acount" typo');
+  test('fuzzy typo returns results', () => {
+    const results = indexer.searchEndpoints('acount', 10);
+    assert.ok(results.length > 0);
+  });
 
-// searchEndpoints — multi-term
-const multi = indexer.searchEndpoints('list accounts', 10);
-assert.ok(multi.length > 0, 'multi-term should find results');
-assert.ok(multi.some(r => r.endpoint.operation.operationId === 'listAccounts'));
+  test('multi-term search returns results', () => {
+    const results = indexer.searchEndpoints('list accounts', 10);
+    assert.ok(results.length > 0);
+    assert.ok(results.some(r => r.endpoint.operation.operationId === 'listAccounts'));
+  });
 
-// searchEndpoints — spec filter
-const specFiltered = indexer.searchEndpoints('list', 10, 'spec-b');
-assert.ok(specFiltered.every(r => r.endpoint.specName === 'spec-b'), 'spec filter should only return spec-b results');
+  test('spec filter restricts to matching spec', () => {
+    const results = indexer.searchEndpoints('list', 10, 'spec-b');
+    assert.ok(results.every(r => r.endpoint.specName === 'spec-b'));
+  });
 
-// searchEndpoints — limit
-const limited = indexer.searchEndpoints('list', 1);
-assert.strictEqual(limited.length, 1, 'should respect limit');
+  test('respects limit', () => {
+    const results = indexer.searchEndpoints('list', 1);
+    assert.strictEqual(results.length, 1);
+  });
+});
 
-// listSchemas — no filter
-const { names: allNames, total: allTotal } = indexer.listSchemas();
-assert.strictEqual(allTotal, 3, 'should have 3 schemas total');
-assert.ok(allNames.includes('Account'));
-assert.ok(allNames.includes('Invoice'));
-assert.ok(allNames.includes('Vendor'));
+describe('listSchemas', () => {
+  test('returns all schemas without filter', () => {
+    const { names, total } = indexer.listSchemas();
+    assert.strictEqual(total, 3);
+    assert.ok(names.includes('Account'));
+    assert.ok(names.includes('Invoice'));
+    assert.ok(names.includes('Vendor'));
+  });
 
-// listSchemas — prefix filter
-const { names: prefixNames, total: prefixTotal } = indexer.listSchemas('acc');
-assert.ok(prefixNames.every(n => n.toLowerCase().startsWith('acc')), 'prefix filter should work case-insensitively');
+  test('prefix filter works case-insensitively', () => {
+    const { names } = indexer.listSchemas('acc');
+    assert.ok(names.every(n => n.toLowerCase().startsWith('acc')));
+  });
 
-// listSchemas — spec filter
-const { names: specNames } = indexer.listSchemas(undefined, 50, 'spec-a');
-assert.ok(!specNames.includes('Vendor'), 'spec filter should exclude spec-b schemas');
-assert.ok(specNames.includes('Account'));
+  test('spec filter excludes other specs', () => {
+    const { names } = indexer.listSchemas(undefined, 50, 'spec-a');
+    assert.ok(!names.includes('Vendor'));
+    assert.ok(names.includes('Account'));
+  });
 
-// listSchemas — limit
-const { names: limitedSchemas } = indexer.listSchemas(undefined, 2);
-assert.strictEqual(limitedSchemas.length, 2, 'should respect limit');
+  test('respects limit', () => {
+    const { names } = indexer.listSchemas(undefined, 2);
+    assert.strictEqual(names.length, 2);
+  });
+});
 
-// getAllTags — no filter
-const allTags = indexer.getAllTags();
-assert.ok(allTags.some(t => t.name === 'Accounting'));
-assert.ok(allTags.some(t => t.name === 'Billing'));
+describe('getAllTags', () => {
+  test('returns all tags', () => {
+    const tags = indexer.getAllTags();
+    assert.ok(tags.some(t => t.name === 'Accounting'));
+    assert.ok(tags.some(t => t.name === 'Billing'));
+  });
 
-// getAllTags — spec filter
-const specTags = indexer.getAllTags('spec-a');
-const accountingTag = specTags.find(t => t.name === 'Accounting');
-assert.ok(accountingTag, 'Accounting tag should exist in spec-a');
-assert.strictEqual(accountingTag!.count, 2, 'spec-a Accounting should have 2 endpoints');
+  test('spec filter returns correct counts', () => {
+    const tags = indexer.getAllTags('spec-a');
+    const accounting = tags.find(t => t.name === 'Accounting');
+    assert.ok(accounting);
+    assert.strictEqual(accounting!.count, 2);
+  });
+});
 
-// getEndpointsByTag
-const accountingEndpoints = indexer.getEndpointsByTag('Accounting');
-assert.ok(accountingEndpoints.length >= 2, 'Accounting tag should have at least 2 endpoints');
+describe('getEndpointsByTag', () => {
+  test('returns endpoints for known tag', () => {
+    const endpoints = indexer.getEndpointsByTag('Accounting');
+    assert.ok(endpoints.length >= 2);
+  });
 
-const unknownTag = indexer.getEndpointsByTag('NonExistent');
-assert.deepStrictEqual(unknownTag, [], 'unknown tag should return empty array');
+  test('returns empty array for unknown tag', () => {
+    assert.deepStrictEqual(indexer.getEndpointsByTag('NonExistent'), []);
+  });
+});
 
-// getLoadedSpecs
-const specs = indexer.getLoadedSpecs();
-assert.ok(specs.includes('spec-a'));
-assert.ok(specs.includes('spec-b'));
+describe('getLoadedSpecs', () => {
+  test('returns all loaded spec names', () => {
+    const specs = indexer.getLoadedSpecs();
+    assert.ok(specs.includes('spec-a'));
+    assert.ok(specs.includes('spec-b'));
+  });
+});
 
-// getSchema
-const acctSchema = indexer.getSchema('Account');
-assert.ok(acctSchema, 'should find Account schema');
-assert.strictEqual(acctSchema!.type, 'object');
+describe('getSchema', () => {
+  test('finds an existing schema', () => {
+    const schema = indexer.getSchema('Account');
+    assert.ok(schema);
+    assert.strictEqual(schema!.type, 'object');
+  });
 
-assert.strictEqual(indexer.getSchema('NonExistent'), undefined);
-
-console.log('indexer tests passed');
+  test('returns undefined for unknown schema', () => {
+    assert.strictEqual(indexer.getSchema('NonExistent'), undefined);
+  });
+});

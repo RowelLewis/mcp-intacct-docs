@@ -1,104 +1,115 @@
+import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { generateExample } from '../src/core/example-generator.js';
 import { OpenAPIV3 } from 'openapi-types';
 
-// String with format "date" → generates date string
-const dateSchema: OpenAPIV3.SchemaObject = { type: 'string', format: 'date' };
-assert.strictEqual(generateExample(dateSchema), '2024-01-15');
+describe('generateExample', () => {
+  test('string with format "date"', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'string', format: 'date' };
+    assert.strictEqual(generateExample(schema), '2024-01-15');
+  });
 
-// String with format "email"
-const emailSchema: OpenAPIV3.SchemaObject = { type: 'string', format: 'email' };
-assert.strictEqual(generateExample(emailSchema), 'user@example.com');
+  test('string with format "email"', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'string', format: 'email' };
+    assert.strictEqual(generateExample(schema), 'user@example.com');
+  });
 
-// Enum → uses first enum value
-const enumSchema: OpenAPIV3.SchemaObject = { type: 'string', enum: ['active', 'inactive'] };
-assert.strictEqual(generateExample(enumSchema), 'active');
+  test('enum uses first value', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'string', enum: ['active', 'inactive'] };
+    assert.strictEqual(generateExample(schema), 'active');
+  });
 
-// Explicit example → uses it verbatim
-const explicitSchema: OpenAPIV3.SchemaObject = { type: 'string', example: 'my-example' };
-assert.strictEqual(generateExample(explicitSchema), 'my-example');
+  test('explicit example is used verbatim', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'string', example: 'my-example' };
+    assert.strictEqual(generateExample(schema), 'my-example');
+  });
 
-// Integer
-const intSchema: OpenAPIV3.SchemaObject = { type: 'integer' };
-assert.strictEqual(typeof generateExample(intSchema), 'number');
+  test('integer returns a number', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'integer' };
+    assert.strictEqual(typeof generateExample(schema), 'number');
+  });
 
-// Boolean
-const boolSchema: OpenAPIV3.SchemaObject = { type: 'boolean' };
-assert.strictEqual(generateExample(boolSchema), false);
+  test('boolean returns false', () => {
+    const schema: OpenAPIV3.SchemaObject = { type: 'boolean' };
+    assert.strictEqual(generateExample(schema), false);
+  });
 
-// Object with required props — all required fields present
-const objectSchema: OpenAPIV3.SchemaObject = {
-  type: 'object',
-  required: ['name', 'age'],
-  properties: {
-    name: { type: 'string' },
-    age: { type: 'integer' },
-    email: { type: 'string', format: 'email' },
-  },
-};
-const obj = generateExample(objectSchema) as Record<string, unknown>;
-assert.ok('name' in obj, 'required "name" should be present');
-assert.ok('age' in obj, 'required "age" should be present');
-assert.ok('email' in obj, 'optional "email" should also be present');
+  test('object includes required and optional properties', () => {
+    const schema: OpenAPIV3.SchemaObject = {
+      type: 'object',
+      required: ['name', 'age'],
+      properties: {
+        name: { type: 'string' },
+        age: { type: 'integer' },
+        email: { type: 'string', format: 'email' },
+      },
+    };
+    const obj = generateExample(schema) as Record<string, unknown>;
+    assert.ok('name' in obj);
+    assert.ok('age' in obj);
+    assert.ok('email' in obj);
+  });
 
-// Array schema → generates single-element array
-const arraySchema: OpenAPIV3.SchemaObject = {
-  type: 'array',
-  items: { type: 'string', format: 'date' },
-};
-const arr = generateExample(arraySchema) as unknown[];
-assert.ok(Array.isArray(arr), 'should be an array');
-assert.strictEqual(arr.length, 1, 'should have one element');
-assert.strictEqual(arr[0], '2024-01-15');
+  test('array schema generates single-element array', () => {
+    const schema: OpenAPIV3.SchemaObject = {
+      type: 'array',
+      items: { type: 'string', format: 'date' },
+    };
+    const arr = generateExample(schema) as unknown[];
+    assert.ok(Array.isArray(arr));
+    assert.strictEqual(arr.length, 1);
+    assert.strictEqual(arr[0], '2024-01-15');
+  });
 
-// Nested objects respect maxDepth
-const deepSchema: OpenAPIV3.SchemaObject = {
-  type: 'object',
-  properties: {
-    child: {
+  test('nested objects respect maxDepth', () => {
+    const schema: OpenAPIV3.SchemaObject = {
       type: 'object',
       properties: {
-        grandchild: {
+        child: {
           type: 'object',
           properties: {
-            value: { type: 'string' },
+            grandchild: {
+              type: 'object',
+              properties: { value: { type: 'string' } },
+            },
           },
         },
       },
-    },
-  },
-};
-const deep = generateExample(deepSchema, 2) as Record<string, unknown>;
-assert.ok(typeof deep === 'object' && deep !== null, 'top level should be an object');
+    };
+    const result = generateExample(schema, 2) as Record<string, unknown>;
+    assert.ok(typeof result === 'object' && result !== null);
+  });
 
-// allOf schema → merges properties from all sub-schemas
-const allOfSchema: OpenAPIV3.SchemaObject = {
-  allOf: [
-    { type: 'object', properties: { id: { type: 'string', example: 'V-001' }, name: { type: 'string', example: 'Acme' } } },
-    { type: 'object', required: ['id', 'name'] },
-  ],
-} as OpenAPIV3.SchemaObject;
-const allOfExample = generateExample(allOfSchema) as Record<string, unknown>;
-assert.strictEqual(allOfExample['id'], 'V-001', 'allOf: id should come from example');
-assert.strictEqual(allOfExample['name'], 'Acme', 'allOf: name should come from example');
+  test('allOf merges properties from all sub-schemas', () => {
+    const schema = {
+      allOf: [
+        { type: 'object', properties: { id: { type: 'string', example: 'V-001' }, name: { type: 'string', example: 'Acme' } } },
+        { type: 'object', required: ['id', 'name'] },
+      ],
+    } as OpenAPIV3.SchemaObject;
+    const result = generateExample(schema) as Record<string, unknown>;
+    assert.strictEqual(result['id'], 'V-001');
+    assert.strictEqual(result['name'], 'Acme');
+  });
 
-// oneOf schema → uses first variant
-const oneOfSchema: OpenAPIV3.SchemaObject = {
-  oneOf: [
-    { type: 'object', properties: { kind: { type: 'string', example: 'check' } } },
-    { type: 'object', properties: { kind: { type: 'string', example: 'wire' } } },
-  ],
-} as OpenAPIV3.SchemaObject;
-const oneOfExample = generateExample(oneOfSchema) as Record<string, unknown>;
-assert.strictEqual(oneOfExample['kind'], 'check', 'oneOf: should use first variant');
+  test('oneOf uses first variant', () => {
+    const schema = {
+      oneOf: [
+        { type: 'object', properties: { kind: { type: 'string', example: 'check' } } },
+        { type: 'object', properties: { kind: { type: 'string', example: 'wire' } } },
+      ],
+    } as OpenAPIV3.SchemaObject;
+    const result = generateExample(schema) as Record<string, unknown>;
+    assert.strictEqual(result['kind'], 'check');
+  });
 
-// anyOf schema → uses first variant
-const anyOfSchema: OpenAPIV3.SchemaObject = {
-  anyOf: [
-    { type: 'string', example: 'first' },
-    { type: 'string', example: 'second' },
-  ],
-} as OpenAPIV3.SchemaObject;
-assert.strictEqual(generateExample(anyOfSchema), 'first', 'anyOf: should use first variant');
-
-console.log('example-generator tests passed');
+  test('anyOf uses first variant', () => {
+    const schema = {
+      anyOf: [
+        { type: 'string', example: 'first' },
+        { type: 'string', example: 'second' },
+      ],
+    } as OpenAPIV3.SchemaObject;
+    assert.strictEqual(generateExample(schema), 'first');
+  });
+});
