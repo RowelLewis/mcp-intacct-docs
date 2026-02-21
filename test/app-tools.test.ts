@@ -5,6 +5,7 @@
 import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { APIIndexer } from '../src/core/indexer.js';
+import { Logger } from '../src/core/logging.js';
 import { ResponseFormatter } from '../src/core/formatter.js';
 import { Metrics } from '../src/core/metrics.js';
 import { truncateContent } from '../src/core/limits.js';
@@ -13,7 +14,7 @@ import { generateExample } from '../src/core/example-generator.js';
 import { analyzeSpecQuality } from '../src/core/spec-quality.js';
 import { OpenAPIV3 } from 'openapi-types';
 
-const indexer = new APIIndexer();
+const indexer = new APIIndexer(new Logger('error'));
 const formatter = new ResponseFormatter();
 
 const testSpec: OpenAPIV3.Document = {

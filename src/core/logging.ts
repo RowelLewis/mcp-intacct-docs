@@ -49,10 +49,7 @@ export class Logger {
       ...(meta || {}),
     };
 
-    if (level === 'error' || level === 'warn') {
-      console.error(JSON.stringify(payload));
-    } else {
-      console.log(JSON.stringify(payload));
-    }
+    // Always write to stderr — stdout is the MCP protocol pipe in stdio transport mode
+    console.error(JSON.stringify(payload));
   }
 }

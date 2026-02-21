@@ -4,21 +4,16 @@ An MCP server that gives AI assistants queryable access to Sage Intacct REST API
 
 ## Quick Start
 
-**1. Run with Docker**
+**1. Install**
 
 ```bash
-docker run -i \
-  -e SPEC_DIR=/app/data/sage-intacct-rest-api \
-  ghcr.io/your-org/mcp-intacct-doc-server:latest
+npm install -g @rowellewis/intacct-docs-mcp
 ```
 
-To use your own specs, mount a directory containing `*.openapi.yaml` files:
+Or run without installing:
 
 ```bash
-docker run -i \
-  -v /path/to/specs:/specs \
-  -e SPEC_DIR=/specs \
-  ghcr.io/your-org/mcp-intacct-doc-server:latest
+npx @rowellewis/intacct-docs-mcp
 ```
 
 **2. Add to Claude Desktop** (`claude_desktop_config.json`):
@@ -27,14 +22,17 @@ docker run -i \
 {
   "mcpServers": {
     "intacct-docs": {
-      "command": "docker",
-      "args": ["run", "-i", "ghcr.io/your-org/mcp-intacct-doc-server:latest"]
+      "command": "npx",
+      "args": ["-y", "@rowellewis/intacct-docs-mcp"],
+      "env": {
+        "SPEC_DIR": "/path/to/your/specs"
+      }
     }
   }
 }
 ```
 
-For other clients (Cursor, Continue, generic stdio), see `docs/clients/`.
+Omit `SPEC_DIR` to use the bundled Sage Intacct spec.
 
 **3. Try it**
 
@@ -102,24 +100,15 @@ src/
     └── stdio.ts            # MCP stdio wrapper
 ```
 
-Tests use `node:assert` + `tsx` — no Jest.
+Tests use Vitest.
 
 ## Deployment
-
-**Docker:**
-
-```bash
-docker build -t mcp-intacct-doc-server .
-docker run -i -e SPEC_DIR=/app/data/sage-intacct-rest-api mcp-intacct-doc-server
-```
 
 **HTTP transport** (MCP Streamable HTTP — for URL-based MCP clients):
 
 ```bash
 TRANSPORT=http HTTP_PORT=3000 npm start
 ```
-
-**Azure:** see [`docs/azure-manual-deploy.md`](docs/azure-manual-deploy.md) for a step-by-step guide using Azure Container Registry and Azure Container Apps.
 
 ## Operations
 

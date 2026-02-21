@@ -24,8 +24,8 @@ const HTTP_METHODS = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] as const;
 const httpMethod = z.enum(HTTP_METHODS);
 
 export function createApp(config: AppConfig, logger: Logger) {
-  const loader = new SpecLoader();
-  const indexer = new APIIndexer();
+  const loader = new SpecLoader(logger);
+  const indexer = new APIIndexer(logger);
   const formatter = new ResponseFormatter();
   const metrics = new Metrics();
   let initialized = false;

@@ -1,5 +1,6 @@
 import { OpenAPIV3 } from 'openapi-types';
 import { fuzzyScore } from './fuzzy.js';
+import { Logger } from './logging.js';
 
 /**
  * Data structures for indexed endpoint information.
@@ -31,6 +32,11 @@ export class APIIndexer {
   private tags = new Map<string, EndpointInfo[]>();
   private operationIds = new Map<string, EndpointInfo>();
   private specNames = new Set<string>();
+  private logger: Logger;
+
+  constructor(logger: Logger) {
+    this.logger = logger;
+  }
 
   /**
    * Build all indexes from a loaded OpenAPI spec.
@@ -40,7 +46,7 @@ export class APIIndexer {
     this.indexPaths(spec, specName);
     this.indexSchemas(spec, specName);
 
-    console.error(`[APIIndexer] Indexed ${this.endpoints.size} endpoints, ${this.schemas.size} schemas for '${specName}'`);
+    this.logger.debug('Indexes built', { spec: specName, endpoints: this.endpoints.size, schemas: this.schemas.size });
   }
 
   private indexPaths(spec: OpenAPIV3.Document, specName: string): void {

@@ -1,6 +1,7 @@
 import { describe, test } from 'vitest';
 import assert from 'node:assert';
 import { APIIndexer } from '../src/core/indexer.js';
+import { Logger } from '../src/core/logging.js';
 import { OpenAPIV3 } from 'openapi-types';
 
 function makeSpec(specName: string, paths: OpenAPIV3.PathsObject, schemas: Record<string, OpenAPIV3.SchemaObject> = {}): OpenAPIV3.Document {
@@ -12,7 +13,7 @@ function makeSpec(specName: string, paths: OpenAPIV3.PathsObject, schemas: Recor
   };
 }
 
-const indexer = new APIIndexer();
+const indexer = new APIIndexer(new Logger('error'));
 
 const spec1 = makeSpec('spec-a', {
   '/accounts': {
